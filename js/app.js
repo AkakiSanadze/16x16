@@ -27,7 +27,7 @@ class AppController {
     }
 
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=8').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=9').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
@@ -62,9 +62,15 @@ class AppController {
     this.setupModals();
     this.setupWatchlist();
     this.setupConfluenceRadar();
+    this.setupDualScreen();
 
     // 4. Request Notifications
     window.alertsManager.requestPermission();
+
+    // 5. Apply Initial Dual Screen Mode (if secondary or solo window)
+    if (window.dualScreenManager) {
+      window.dualScreenManager.applyInitialScreenMode();
+    }
 
     console.log('[App] Multi-Chart Terminal Ready.');
   }
@@ -203,12 +209,14 @@ class AppController {
           // Deselect / Toggle off -> Restore previous MTF intervals!
           btn.classList.remove('active');
           await window.chartManager.restoreMultiTimeframeIntervals();
+          if (window.dualScreenManager) window.dualScreenManager.broadcastRestoreMtf();
           this.showToast('ტაიმფრეიმი', 'მოიხსნა: აღდგა მრავალ-ტაიმფრეიმიანი (MTF) განაწილება', 'info');
         } else {
           // Select this timeframe for all
           document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
           btn.classList.add('active');
           await window.chartManager.setGlobalInterval(tf);
+          if (window.dualScreenManager) window.dualScreenManager.broadcastGlobalTimeframe(tf);
           this.showToast('ტაიმფრეიმი', `ყველა ჩარტი: ${tf} (განმეორებით დაჭერა მოხსნის)`, 'info');
         }
       });
@@ -220,6 +228,7 @@ class AppController {
       btnMtf.addEventListener('click', async () => {
         document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
         await window.chartManager.restoreMultiTimeframeIntervals();
+        if (window.dualScreenManager) window.dualScreenManager.broadcastRestoreMtf();
         this.showToast('ტაიმფრეიმი', 'აღდგა მრავალ-ტაიმფრეიმიანი (MTF) განაწილება', 'success');
       });
     }
@@ -229,6 +238,7 @@ class AppController {
       lblTf.addEventListener('click', async () => {
         document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
         await window.chartManager.restoreMultiTimeframeIntervals();
+        if (window.dualScreenManager) window.dualScreenManager.broadcastRestoreMtf();
         this.showToast('ტაიმფრეიმი', 'აღდგა მრავალ-ტაიმფრეიმიანი (MTF) განაწილება', 'success');
       });
     }
@@ -238,8 +248,8 @@ class AppController {
     if (themeSelect) {
       themeSelect.addEventListener('change', (e) => {
         const theme = e.target.value;
-        document.body.className = `theme-${theme}`;
-        window.chartManager.setTheme(theme);
+        this.applyTheme(theme);
+        if (window.dualScreenManager) window.dualScreenManager.broadcastTheme(theme);
       });
     }
 
@@ -258,6 +268,57 @@ class AppController {
     if (btnPine) {
       btnPine.addEventListener('click', () => this.openPineModal());
     }
+  }
+
+  setupDualScreen() {
+    const btnDs = document.getElementById('btn-dual-screen');
+    if (btnDs) {
+      btnDs.addEventListener('click', () => {
+        if (window.dualScreenManager) window.dualScreenManager.openModal();
+      });
+    }
+
+    const btnOpen88 = document.getElementById('btn-ds-open-88');
+    if (btnOpen88) {
+      btnOpen88.addEventListener('click', () => {
+        if (window.dualScreenManager) window.dualScreenManager.openDualScreen('split_8_8');
+      });
+    }
+
+    const btnOpen16 = document.getElementById('btn-ds-open-16');
+    if (btnOpen16) {
+      btnOpen16.addEventListener('click', () => {
+        if (window.dualScreenManager) window.dualScreenManager.openDualScreen('independent');
+      });
+    }
+
+    const btnDisable = document.getElementById('btn-ds-disable');
+    if (btnDisable) {
+      btnDisable.addEventListener('click', () => {
+        if (window.dualScreenManager) window.dualScreenManager.disableDualScreen();
+      });
+    }
+
+    const btnOrient2x4 = document.getElementById('btn-ds-orient-2x4');
+    if (btnOrient2x4) {
+      btnOrient2x4.addEventListener('click', () => {
+        if (window.dualScreenManager) window.dualScreenManager.setOrientation('2x4');
+      });
+    }
+
+    const btnOrient4x2 = document.getElementById('btn-ds-orient-4x2');
+    if (btnOrient4x2) {
+      btnOrient4x2.addEventListener('click', () => {
+        if (window.dualScreenManager) window.dualScreenManager.setOrientation('4x2');
+      });
+    }
+  }
+
+  applyTheme(theme) {
+    document.body.className = `theme-${theme}`;
+    window.chartManager.setTheme(theme);
+    const sel = document.getElementById('select-theme');
+    if (sel) sel.value = theme;
   }
 
   setupHotkeys() {

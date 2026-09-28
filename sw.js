@@ -1,5 +1,5 @@
 // 16x16 Multi-Chart Service Worker
-const CACHE_NAME = 'multi-chart-16x16-v8';
+const CACHE_NAME = 'multi-chart-16x16-v9';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const ASSETS_TO_CACHE = [
   './css/app.css',
   './css/components.css',
   './js/app.js',
+  './js/dual-screen.js',
   './js/chart-manager.js',
   './js/data-feed.js',
   './js/indicators.js',

@@ -360,6 +360,16 @@ html, body {
   grid-template-rows: repeat(4, 1fr);
 }
 
+.grid-layout.layout-2x4 {
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+}
+
+.grid-layout.layout-4x2 {
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(4, 1fr);
+}
+
 /* Chart Cell */
 .chart-cell {
   display: flex;

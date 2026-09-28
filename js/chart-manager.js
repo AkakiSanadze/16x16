@@ -6,7 +6,8 @@
 class ChartManager {
   constructor() {
     this.charts = new Map(); // id -> chart instance wrapper
-    this.activeLayout = '4x4'; // '1x1', '2x2', '3x3', '4x4'
+    this.activeLayout = '4x4'; // '1x1', '2x2', '3x3', '4x4', '2x4', '4x2'
+    this.screenMode = 'all'; // 'all' (0-15), 'screen1' (0-7), 'screen2' (8-15)
     this.soloChartId = null; // id of maximized chart if in solo mode
     this.crosshairSync = true;
     this.isSyncingCrosshair = false;
@@ -189,6 +190,9 @@ class ChartManager {
           </button>
           <button class="btn-icon" title="ფასის ალერტის დამატება" onclick="window.chartManager.promptAddAlert(${id})">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+          </button>
+          <button class="btn-icon btn-popout" title="ცალკე მცურავ ფანჯარაში გატანა (Pop-out მეორე მონიტორზე)" onclick="window.dualScreenManager.popOutChart(${id})">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           </button>
           <button class="btn-icon btn-maximize" title="სრულ ეკრანზე გაშლა / Solo view" onclick="window.chartManager.toggleSoloView(${id})">
             <svg class="icon-max" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
@@ -399,6 +403,9 @@ class ChartManager {
             } catch (e) {}
           }
         });
+        if (window.dualScreenManager) {
+          window.dualScreenManager.broadcastCrosshair(id, null);
+        }
         return;
       }
 
@@ -413,6 +420,10 @@ class ChartManager {
         }
       });
       this.isSyncingCrosshair = false;
+
+      if (window.dualScreenManager) {
+        window.dualScreenManager.broadcastCrosshair(id, param.time);
+      }
     });
 
     return wrapper;
@@ -900,9 +911,18 @@ class ChartManager {
   }
 
   /**
-   * Layout Grid Switching (1x1, 2x2, 3x3, 4x4)
+   * Layout Grid Switching (1x1, 2x2, 2x4, 4x2, 3x3, 4x4)
    */
   setLayout(layoutKey) {
+    this.activeLayout = layoutKey;
+    this.soloChartId = null;
+    this.container.className = `grid-layout layout-${layoutKey}`;
+    this.updateVisibilityByLayout();
+    this.reflowAllCharts();
+  }
+
+  setScreenMode(mode, layoutKey = '2x4') {
+    this.screenMode = mode; // 'all', 'screen1', 'screen2'
     this.activeLayout = layoutKey;
     this.soloChartId = null;
     this.container.className = `grid-layout layout-${layoutKey}`;
@@ -914,11 +934,11 @@ class ChartManager {
     const limits = {
       '1x1': 1,
       '2x2': 4,
+      '2x4': 8,
+      '4x2': 8,
       '3x3': 9,
       '4x4': 16
     };
-
-    const maxCount = limits[this.activeLayout] || 16;
 
     for (let i = 0; i < 16; i++) {
       const cell = document.getElementById(`chart-cell-${i}`);
@@ -928,7 +948,16 @@ class ChartManager {
         // Solo view mode
         cell.style.display = i === this.soloChartId ? 'flex' : 'none';
         cell.classList.toggle('solo-expanded', i === this.soloChartId);
+      } else if (this.screenMode === 'screen1') {
+        // Dual screen 1: Show charts 0 to 7
+        cell.style.display = i < 8 ? 'flex' : 'none';
+        cell.classList.remove('solo-expanded');
+      } else if (this.screenMode === 'screen2') {
+        // Dual screen 2: Show charts 8 to 15
+        cell.style.display = (i >= 8 && i < 16) ? 'flex' : 'none';
+        cell.classList.remove('solo-expanded');
       } else {
+        const maxCount = limits[this.activeLayout] || 16;
         cell.style.display = i < maxCount ? 'flex' : 'none';
         cell.classList.remove('solo-expanded');
       }
@@ -945,6 +974,27 @@ class ChartManager {
     }
     this.updateVisibilityByLayout();
     this.reflowAllCharts();
+  }
+
+  /**
+   * Synchronize crosshair from external monitor / window
+   */
+  syncExternalCrosshair(time) {
+    if (this.isSyncingCrosshair) return;
+    this.isSyncingCrosshair = true;
+    this.charts.forEach((wrapper) => {
+      if (!wrapper.chart || !wrapper.candles || wrapper.candles.length === 0) return;
+      try {
+        if (!time) {
+          wrapper.chart.clearCrosshairPosition();
+        } else {
+          const candle = wrapper.candles.find((x) => x.time === time);
+          const price = candle ? candle.close : wrapper.candles[wrapper.candles.length - 1].close;
+          wrapper.chart.setCrosshairPosition(price, time, wrapper.mainSeries);
+        }
+      } catch (e) {}
+    });
+    this.isSyncingCrosshair = false;
   }
 
   /**
