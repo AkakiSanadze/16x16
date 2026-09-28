@@ -247,6 +247,19 @@ html, body {
   color: #000;
 }
 
+.btn-global-reset {
+  color: var(--accent-cyan);
+  border-right: 1px solid var(--border-color);
+  margin-right: 3px;
+  padding-right: 6px;
+  font-weight: 800;
+}
+
+.btn-global-reset:hover {
+  background-color: rgba(0, 229, 255, 0.15);
+  color: #fff;
+}
+
 /* Nav Buttons & Selects */
 .nav-select {
   background-color: var(--bg-primary);

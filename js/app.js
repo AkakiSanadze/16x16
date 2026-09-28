@@ -18,7 +18,7 @@ class AppController {
     if ('caches' in window) {
       caches.keys().then((keys) => {
         keys.forEach((key) => {
-          if (key !== 'multi-chart-16x16-v6') {
+          if (key !== 'multi-chart-16x16-v7') {
             console.log('[Cache] Purging outdated cache:', key);
             caches.delete(key);
           }
@@ -27,7 +27,7 @@ class AppController {
     }
 
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=6').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=7').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
@@ -84,6 +84,23 @@ class AppController {
 
     // Default workspace: BTC 16 Timeframes
     this.currentWorkspace = this.allWorkspaces.find((w) => w.id === 'btc-16-tf') || this.allWorkspaces[0];
+
+    // Self-healing: if current workspace has all 16 charts with identical intervals (e.g. all 1s from previous test or click),
+    // restore the proper distinct multi-timeframe distribution!
+    if (this.currentWorkspace && this.currentWorkspace.charts) {
+      const firstTf = this.currentWorkspace.charts[0]?.interval;
+      const allSame = this.currentWorkspace.charts.every((c) => c.interval === firstTf);
+      if (allSame) {
+        console.log('[Workspaces] Detected all charts with same interval in MTF workspace. Restoring distinct timeframes...');
+        const defWs = defaultWorkspaces.find((w) => w.id === this.currentWorkspace.id) || defaultWorkspaces[0];
+        this.currentWorkspace.charts.forEach((c, idx) => {
+          if (defWs && defWs.charts[idx]) {
+            c.interval = defWs.charts[idx].interval;
+          }
+        });
+        await window.storageManager.set('workspaces', this.currentWorkspace.id, this.currentWorkspace);
+      }
+    }
 
     this.renderWorkspaceSelect();
     await window.chartManager.initLayout(this.currentWorkspace);
@@ -177,15 +194,44 @@ class AppController {
     }
 
     // Global Timeframe Quickbar
-    document.querySelectorAll('.btn-global-tf').forEach((btn) => {
-      btn.addEventListener('click', () => {
+    document.querySelectorAll('.btn-global-tf[data-tf]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
         const tf = btn.dataset.tf;
-        document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        window.chartManager.setGlobalInterval(tf);
-        this.showToast('ტაიმფრეიმი', `ყველა ჩარტი გადავიდა: ${tf}`, 'info');
+        const wasActive = btn.classList.contains('active');
+
+        if (wasActive) {
+          // Deselect / Toggle off -> Restore previous MTF intervals!
+          btn.classList.remove('active');
+          await window.chartManager.restoreMultiTimeframeIntervals();
+          this.showToast('ტაიმფრეიმი', 'მოიხსნა: აღდგა მრავალ-ტაიმფრეიმიანი (MTF) განაწილება', 'info');
+        } else {
+          // Select this timeframe for all
+          document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          await window.chartManager.setGlobalInterval(tf);
+          this.showToast('ტაიმფრეიმი', `ყველა ჩარტი: ${tf} (განმეორებით დაჭერა მოხსნის)`, 'info');
+        }
       });
     });
+
+    // MTF Reset Button & Label Click
+    const btnMtf = document.getElementById('btn-global-mtf');
+    if (btnMtf) {
+      btnMtf.addEventListener('click', async () => {
+        document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
+        await window.chartManager.restoreMultiTimeframeIntervals();
+        this.showToast('ტაიმფრეიმი', 'აღდგა მრავალ-ტაიმფრეიმიანი (MTF) განაწილება', 'success');
+      });
+    }
+
+    const lblTf = document.getElementById('lbl-global-tf');
+    if (lblTf) {
+      lblTf.addEventListener('click', async () => {
+        document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
+        await window.chartManager.restoreMultiTimeframeIntervals();
+        this.showToast('ტაიმფრეიმი', 'აღდგა მრავალ-ტაიმფრეიმიანი (MTF) განაწილება', 'success');
+      });
+    }
 
     // Theme selector
     const themeSelect = document.getElementById('select-theme');
@@ -622,8 +668,13 @@ class AppController {
 
     // Persist active chart configurations (symbol, interval, indicators)
     const chartConfigs = [];
-    window.chartManager.charts.forEach((wrapper) => {
-      chartConfigs.push(JSON.parse(JSON.stringify(wrapper.config)));
+    window.chartManager.charts.forEach((wrapper, id) => {
+      const copy = JSON.parse(JSON.stringify(wrapper.config));
+      // If a global sync interval is active, do NOT destroy the underlying MTF distribution in storage!
+      if (window.chartManager.activeGlobalInterval && window.chartManager.savedMtfIntervals && window.chartManager.savedMtfIntervals.has(id)) {
+        copy.interval = window.chartManager.savedMtfIntervals.get(id);
+      }
+      chartConfigs.push(copy);
     });
     if (chartConfigs.length > 0) {
       this.currentWorkspace.charts = chartConfigs;

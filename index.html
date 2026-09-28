@@ -13,8 +13,8 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
 
   <!-- Stylesheets -->
-  <link rel="stylesheet" href="css/app.css?v=6">
-  <link rel="stylesheet" href="css/components.css?v=6">
+  <link rel="stylesheet" href="css/app.css?v=7">
+  <link rel="stylesheet" href="css/components.css?v=7">
 </head>
 <body class="theme-dark">
   <div id="app-root">
@@ -36,8 +36,9 @@
         </div>
 
         <!-- Global Timeframe Quick Bar -->
-        <div class="global-tf-bar" title="გლობალური ტაიმფრეიმის სწრაფი შეცვლა ყველა ჩარტზე">
-          <span class="tf-label">ყველა:</span>
+        <div class="global-tf-bar" title="გლობალური ტაიმფრეიმის სწრაფი შეცვლა / მოხსნა">
+          <button class="btn-global-tf btn-global-reset" id="btn-global-mtf" title="მრავალ-ტაიმფრეიმიანი (MTF) რეჟიმის აღდგენა">MTF</button>
+          <span class="tf-label" id="lbl-global-tf" title="დააჭირეთ MTF რეჟიმის დასაბრუნებლად" style="cursor: pointer;">ყველა:</span>
           <button class="btn-global-tf" data-tf="1s">1s</button>
           <button class="btn-global-tf" data-tf="1m">1m</button>
           <button class="btn-global-tf" data-tf="5m">5m</button>
@@ -315,14 +316,14 @@
   <div id="toast-container" class="toast-container"></div>
 
   <!-- JavaScript Scripts (Local & Offline Ready) -->
-  <script src="js/vendor/lightweight-charts.standalone.production.js?v=6"></script>
-  <script src="js/storage.js?v=6"></script>
-  <script src="js/data-feed.js?v=6"></script>
-  <script src="js/indicators.js?v=6"></script>
-  <script src="js/pine-engine.js?v=6"></script>
-  <script src="js/confluence-radar.js?v=6"></script>
-  <script src="js/alerts.js?v=6"></script>
-  <script src="js/chart-manager.js?v=6"></script>
-  <script src="js/app.js?v=6"></script>
+  <script src="js/vendor/lightweight-charts.standalone.production.js?v=7"></script>
+  <script src="js/storage.js?v=7"></script>
+  <script src="js/data-feed.js?v=7"></script>
+  <script src="js/indicators.js?v=7"></script>
+  <script src="js/pine-engine.js?v=7"></script>
+  <script src="js/confluence-radar.js?v=7"></script>
+  <script src="js/alerts.js?v=7"></script>
+  <script src="js/chart-manager.js?v=7"></script>
+  <script src="js/app.js?v=7"></script>
 </body>
 </html>

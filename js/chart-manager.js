@@ -15,6 +15,8 @@ class ChartManager {
     this.resizeObserver = null;
     this.activeChartId = 0; // Currently focused chart
     this.hideAllIndicators = false;
+    this.activeGlobalInterval = null;
+    this.savedMtfIntervals = null;
   }
 
   /**
@@ -64,8 +66,11 @@ class ChartManager {
     this.activeLayout = workspaceConfig.layout || '4x4';
     this.crosshairSync = workspaceConfig.crosshairSync ?? true;
 
-    // Clear previous charts
+    // Clear previous charts and global timeframe states
     this.destroyAll();
+    this.activeGlobalInterval = null;
+    this.savedMtfIntervals = null;
+    document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
 
     // Create 16 chart slots in the DOM
     this.container.className = `grid-layout layout-${this.activeLayout}`;
@@ -920,18 +925,75 @@ class ChartManager {
   }
 
   /**
-   * Set global timeframe across all 16 charts
+   * Set global timeframe across all 16 charts (preserves distinct MTF setup)
    */
-  setGlobalInterval(interval) {
+  async setGlobalInterval(interval) {
+    // If not already in global override mode, save the current distinct MTF intervals
+    if (!this.savedMtfIntervals) {
+      this.savedMtfIntervals = new Map();
+      this.charts.forEach((wrapper, id) => {
+        this.savedMtfIntervals.set(id, wrapper.config.interval);
+      });
+    }
+    this.activeGlobalInterval = interval;
+
+    const promises = [];
     this.charts.forEach((wrapper, id) => {
-      this.changeChartInterval(id, interval);
+      promises.push(this.changeChartInterval(id, interval, false));
     });
+    await Promise.all(promises);
+
+    if (window.app && window.app.saveCurrentState) {
+      window.app.saveCurrentState();
+    }
+  }
+
+  /**
+   * Restore distinct multi-timeframe distribution across all 16 charts
+   */
+  async restoreMultiTimeframeIntervals() {
+    this.activeGlobalInterval = null;
+
+    const defaultIntervals = [
+      '1m', '3m', '5m', '15m',
+      '30m', '1h', '2h', '4h',
+      '6h', '8h', '12h', '1d',
+      '3d', '1w', '1M', '3M'
+    ];
+
+    // Check if saved intervals exist and aren't all identical
+    let useDefaults = !this.savedMtfIntervals;
+    if (this.savedMtfIntervals) {
+      const vals = [...this.savedMtfIntervals.values()];
+      if (vals.every((v) => v === vals[0])) {
+        useDefaults = true;
+      }
+    }
+
+    const promises = [];
+    this.charts.forEach((wrapper, id) => {
+      let targetTf;
+      if (useDefaults) {
+        targetTf = defaultIntervals[id % defaultIntervals.length];
+      } else {
+        targetTf = this.savedMtfIntervals.get(id) || defaultIntervals[id % defaultIntervals.length];
+      }
+      promises.push(this.changeChartInterval(id, targetTf, false));
+    });
+    await Promise.all(promises);
+
+    this.savedMtfIntervals = null;
+    document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
+
+    if (window.app && window.app.saveCurrentState) {
+      window.app.saveCurrentState();
+    }
   }
 
   /**
    * Change interval for a specific chart
    */
-  async changeChartInterval(id, interval) {
+  async changeChartInterval(id, interval, saveState = true) {
     const wrapper = this.charts.get(id);
     if (!wrapper) return;
 
@@ -951,7 +1013,17 @@ class ChartManager {
       }
     });
 
+    // If an individual chart changes manually, deselect the global timeframe buttons
+    if (this.activeGlobalInterval && interval !== this.activeGlobalInterval) {
+      this.activeGlobalInterval = null;
+      document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
+    }
+
     await this.loadChartData(wrapper);
+
+    if (saveState && window.app && window.app.saveCurrentState) {
+      window.app.saveCurrentState();
+    }
   }
 
   /**

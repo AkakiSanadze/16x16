@@ -158,10 +158,10 @@ class StorageManager {
   getDefaultWorkspaces() {
     // 16 distinct intervals for BTC Multi-Timeframe default setup
     const btc16Intervals = [
-      '1s', '1m', '3m', '5m',
-      '15m', '30m', '1h', '2h',
-      '4h', '6h', '8h', '12h',
-      '1d', '3d', '1w', '1M'
+      '1m', '3m', '5m', '15m',
+      '30m', '1h', '2h', '4h',
+      '6h', '8h', '12h', '1d',
+      '3d', '1w', '1M', '3M'
     ];
 
     const btc16Charts = btc16Intervals.map((interval, i) => ({
@@ -209,8 +209,8 @@ class StorageManager {
     return [
       {
         id: 'btc-16-tf',
-        name: 'Bitcoin (16 Timeframes: 1s -> 1M)',
-        description: 'BTCUSDT across 16 intervals with Bollinger Bands, RSI & MACD',
+        name: 'Bitcoin MTF (16 ტაიმფრეიმი: 1m -> 3M)',
+        description: 'BTCUSDT 16 განსხვავებულ ტაიმფრეიმზე (1m, 5m, 15m, 1h, 4h, 1D, 3D, 1W...)',
         layout: '4x4',
         crosshairSync: true,
         charts: btc16Charts
