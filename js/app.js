@@ -350,6 +350,16 @@ class AppController {
       }
     });
 
+    // Reset All Time Scales Right Offsets (Uniform Standard)
+    const btnResetOffsets = document.getElementById('btn-reset-offsets');
+    if (btnResetOffsets) {
+      btnResetOffsets.addEventListener('click', () => {
+        window.chartManager.resetAllTimeScales(12);
+        this.showToast('ჩარტის პოზიცია', 'ყველა ჩარტის მარჯვენა კიდე გასწორდა სტანდარტულ პოზიციაზე (12 სანთლის დაშორება)', 'success');
+        if (menuSandwich) menuSandwich.classList.remove('open');
+      });
+    }
+
     // Native theme selector fallback
     const themeSelect = document.getElementById('select-theme');
     if (themeSelect) {

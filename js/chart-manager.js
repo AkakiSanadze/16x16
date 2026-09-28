@@ -18,6 +18,7 @@ class ChartManager {
     this.hideAllIndicators = false;
     this.activeGlobalInterval = null;
     this.savedMtfIntervals = null;
+    this.defaultRightOffset = 12; // Standard breathing margin between latest bar and right price scale
   }
 
   /**
@@ -114,6 +115,8 @@ class ChartManager {
       loadPromises.push(this.loadChartData(w));
     });
     await Promise.all(loadPromises);
+    // Align all charts with standard uniform rightOffset margin
+    this.resetAllTimeScales(this.defaultRightOffset || 12);
   }
 
   createChartCellDOM(id, config) {
@@ -278,7 +281,10 @@ class ChartManager {
       timeScale: {
         borderColor: colors.border,
         timeVisible: true,
-        secondsVisible: config.interval === '1s'
+        secondsVisible: config.interval === '1s',
+        rightOffset: this.defaultRightOffset || 12,
+        barSpacing: 6,
+        minBarSpacing: 0.5
       },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
       handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true }
@@ -816,6 +822,14 @@ class ChartManager {
 
     wrapper.mainSeries.setData(displayCandles);
 
+    // Maintain uniform standard right margin offset across all charts
+    try {
+      wrapper.chart.timeScale().applyOptions({
+        rightOffset: this.defaultRightOffset || 12
+      });
+      wrapper.chart.timeScale().resetTimeScale();
+    } catch (e) {}
+
     // Update dynamic scale margins
     this.updateScaleMargins(wrapper);
 
@@ -1250,6 +1264,21 @@ class ChartManager {
   }
 
   /**
+   * Reset time scale positions on all charts to uniform rightOffset
+   */
+  resetAllTimeScales(offset = this.defaultRightOffset) {
+    this.defaultRightOffset = offset || 12;
+    this.charts.forEach((wrapper) => {
+      if (wrapper.chart) {
+        try {
+          wrapper.chart.timeScale().applyOptions({ rightOffset: this.defaultRightOffset });
+          wrapper.chart.timeScale().resetTimeScale();
+        } catch (e) {}
+      }
+    });
+  }
+
+  /**
    * Synchronize crosshair from external monitor / window
    */
   syncExternalCrosshair(time) {
@@ -1352,10 +1381,11 @@ class ChartManager {
     const menu = document.getElementById(`interval-menu-${id}`);
     if (menu) menu.classList.remove('open');
 
-    // Update timeVisible / secondsVisible
+    // Update timeVisible / secondsVisible & preserve uniform rightOffset
     wrapper.chart.applyOptions({
       timeScale: {
-        secondsVisible: interval === '1s'
+        secondsVisible: interval === '1s',
+        rightOffset: this.defaultRightOffset || 12
       }
     });
 
