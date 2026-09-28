@@ -144,7 +144,7 @@ class ChartManager {
                 <button onclick="window.chartManager.changeChartInterval(${id}, '15m')">15m</button>
                 <button onclick="window.chartManager.changeChartInterval(${id}, '30m')">30m</button>
               </div>
-              <div class="interval-section-title">საათები & დღეები</div>
+              <div class="interval-section-title">საათები</div>
               <div class="interval-grid">
                 <button onclick="window.chartManager.changeChartInterval(${id}, '1h')">1h</button>
                 <button onclick="window.chartManager.changeChartInterval(${id}, '2h')">2h</button>
@@ -152,10 +152,21 @@ class ChartManager {
                 <button onclick="window.chartManager.changeChartInterval(${id}, '6h')">6h</button>
                 <button onclick="window.chartManager.changeChartInterval(${id}, '8h')">8h</button>
                 <button onclick="window.chartManager.changeChartInterval(${id}, '12h')">12h</button>
+              </div>
+              <div class="interval-section-title">დღეები & კვირები</div>
+              <div class="interval-grid">
                 <button onclick="window.chartManager.changeChartInterval(${id}, '1d')">1D</button>
                 <button onclick="window.chartManager.changeChartInterval(${id}, '3d')">3D</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '5d')">5D</button>
                 <button onclick="window.chartManager.changeChartInterval(${id}, '1w')">1W</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '2w')">2W</button>
+              </div>
+              <div class="interval-section-title">თვეები & წელი</div>
+              <div class="interval-grid">
                 <button onclick="window.chartManager.changeChartInterval(${id}, '1M')">1M</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '3M')">3M</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '6M')">6M</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '1Y')">1Y</button>
               </div>
             </div>
           </div>
@@ -787,6 +798,18 @@ class ChartManager {
     } else {
       const last = wrapper.candles[wrapper.candles.length - 1];
       if (last.time === liveCandle.time) {
+        if (liveCandle.isSynthetic) {
+          liveCandle = {
+            time: last.time,
+            open: last.open,
+            high: Math.max(last.high, liveCandle.high),
+            low: Math.min(last.low, liveCandle.low),
+            close: liveCandle.close,
+            volume: last.volume,
+            isSynthetic: true,
+            color: liveCandle.close >= last.open ? '#089981' : '#f23645'
+          };
+        }
         // Update existing live bar
         wrapper.candles[wrapper.candles.length - 1] = liveCandle;
       } else if (liveCandle.time > last.time) {

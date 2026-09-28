@@ -217,14 +217,14 @@ class StorageManager {
       },
       {
         id: 'btc-swing-confluence',
-        name: 'BTC Swing & Macro Confluence (4h, 1D, 3D, 5D, 1W, 1M...)',
-        description: 'Multi-Timeframe Trend & Consensus from 4h to 3 Months',
+        name: 'BTC Swing & Macro Confluence (4h, 1D, 5D, 1W, 2W, 6M, 1Y...)',
+        description: 'Multi-Timeframe Trend & Consensus from 4h to 1 Year',
         layout: '4x4',
         crosshairSync: true,
         charts: [
-          '4h', '6h', '8h', '12h',
-          '1d', '2d', '3d', '5d',
-          '1w', '2w', '1M', '3M',
+          '4h', '8h', '12h', '1d',
+          '3d', '5d', '1w', '2w',
+          '1M', '3M', '6M', '1Y',
           '15m', '30m', '1h', '2h'
         ].map((interval, i) => ({
           id: i,

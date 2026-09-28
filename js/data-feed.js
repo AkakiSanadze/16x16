@@ -38,9 +38,81 @@ class DataFeedManager {
   }
 
   /**
+   * Determine bucket timestamp for synthetic/aggregated intervals
+   */
+  static getBucketTime(timeSec, interval) {
+    if (interval === '5d') {
+      return Math.floor(timeSec / (5 * 86400)) * (5 * 86400);
+    }
+    if (interval === '2w') {
+      const SHIFT = 4 * 86400; // Monday alignment
+      return Math.floor((timeSec - SHIFT) / (14 * 86400)) * (14 * 86400) + SHIFT;
+    }
+    if (interval === '3M') {
+      const d = new Date(timeSec * 1000);
+      const m = Math.floor(d.getUTCMonth() / 3) * 3;
+      return Math.floor(Date.UTC(d.getUTCFullYear(), m, 1) / 1000);
+    }
+    if (interval === '6M') {
+      const d = new Date(timeSec * 1000);
+      const y = d.getUTCFullYear();
+      const m = d.getUTCMonth() < 6 ? 0 : 6;
+      return Math.floor(Date.UTC(y, m, 1) / 1000);
+    }
+    if (interval === '1Y' || interval === '12M') {
+      const d = new Date(timeSec * 1000);
+      return Math.floor(Date.UTC(d.getUTCFullYear(), 0, 1) / 1000);
+    }
+    return timeSec;
+  }
+
+  /**
+   * Aggregate smaller candles into higher timeframe bars
+   */
+  static aggregateKlines(rawKlines, targetInterval) {
+    if (!rawKlines || rawKlines.length === 0) return [];
+    const result = [];
+    let cur = null;
+
+    for (const bar of rawKlines) {
+      const bTime = DataFeedManager.getBucketTime(bar.time, targetInterval);
+      if (!cur || cur.time !== bTime) {
+        if (cur) result.push(cur);
+        cur = {
+          time: bTime,
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+          volume: bar.volume,
+          color: bar.close >= bar.open ? '#089981' : '#f23645'
+        };
+      } else {
+        cur.high = Math.max(cur.high, bar.high);
+        cur.low = Math.min(cur.low, bar.low);
+        cur.close = bar.close;
+        cur.volume += bar.volume;
+        cur.color = cur.close >= cur.open ? '#089981' : '#f23645';
+      }
+    }
+    if (cur) result.push(cur);
+    return result;
+  }
+
+  /**
    * Fetch historical candlestick data
    */
   async fetchHistoricalKlines(exchange, marketType, symbol, interval, limit = 500) {
+    // Handle synthetic / aggregated intervals (5d, 2w, 3M, 6M, 1Y)
+    if (['5d', '2w', '3M', '6M', '1Y', '12M'].includes(interval)) {
+      const baseInterval = interval === '5d' ? '1d' : (interval === '2w' ? '1w' : '1M');
+      const multiplier = interval === '5d' ? 5 : (interval === '2w' ? 2 : (interval === '3M' ? 3 : (interval === '6M' ? 6 : 12)));
+      const fetchLimit = Math.min(1000, limit * multiplier);
+
+      const rawKlines = await this.fetchHistoricalKlines(exchange, marketType, symbol, baseInterval, fetchLimit);
+      return DataFeedManager.aggregateKlines(rawKlines, interval);
+    }
+
     const sym = symbol.toUpperCase().replace('/', '');
     const exInterval = this.getExchangeInterval(exchange, interval);
 
@@ -145,6 +217,26 @@ class DataFeedManager {
    * Subscribe to real-time candlestick stream
    */
   subscribeKlines(exchange, marketType, symbol, interval, callback) {
+    if (['5d', '2w', '3M', '6M', '1Y', '12M'].includes(interval)) {
+      const baseInterval = interval === '5d' ? '1d' : (interval === '2w' ? '1w' : '1M');
+
+      const syntheticCallback = (baseCandle) => {
+        const bucketTime = DataFeedManager.getBucketTime(baseCandle.time, interval);
+        callback({
+          time: bucketTime,
+          open: baseCandle.open,
+          high: baseCandle.high,
+          low: baseCandle.low,
+          close: baseCandle.close,
+          volume: baseCandle.volume,
+          isSynthetic: true,
+          color: baseCandle.close >= baseCandle.open ? '#089981' : '#f23645'
+        });
+      };
+
+      return this.subscribeKlines(exchange, marketType, symbol, baseInterval, syntheticCallback);
+    }
+
     const subKey = `${exchange}_${marketType}_${symbol.toUpperCase()}_${interval}`;
 
     if (!this.subscribers.has(subKey)) {
