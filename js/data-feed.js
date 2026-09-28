@@ -67,6 +67,35 @@ class DataFeedManager {
   }
 
   /**
+   * Convert interval string to seconds
+   */
+  static intervalToSeconds(interval) {
+    if (!interval) return 900;
+    if (interval === '1s') return 1;
+    if (interval === '1m') return 60;
+    if (interval === '3m') return 180;
+    if (interval === '5m') return 300;
+    if (interval === '15m') return 900;
+    if (interval === '30m') return 1800;
+    if (interval === '1h') return 3600;
+    if (interval === '2h') return 7200;
+    if (interval === '4h') return 14400;
+    if (interval === '6h') return 21600;
+    if (interval === '8h') return 28800;
+    if (interval === '12h') return 43200;
+    if (interval === '1d' || interval === '1D') return 86400;
+    if (interval === '3d' || interval === '3D') return 3 * 86400;
+    if (interval === '5d' || interval === '5D') return 5 * 86400;
+    if (interval === '1w' || interval === '1W') return 7 * 86400;
+    if (interval === '2w' || interval === '2W') return 14 * 86400;
+    if (interval === '1M') return 30 * 86400;
+    if (interval === '3M') return 90 * 86400;
+    if (interval === '6M') return 180 * 86400;
+    if (interval === '1Y') return 365 * 86400;
+    return 900;
+  }
+
+  /**
    * Aggregate smaller candles into higher timeframe bars
    */
   static aggregateKlines(rawKlines, targetInterval) {
@@ -222,7 +251,11 @@ class DataFeedManager {
   }
 
   async fetchDiemKlines(interval, limit = 500) {
-    const pool = '0x01271A205e3F37cbfC9B353170D726060E193C0D';
+    // Primary pool: DIEM / USDC on Base (Aerodrome Slipstream)
+    // In this pool, DIEM is the base token and quoted directly in USD (~$1960).
+    const diemUsdcPool = '0x4067B61146E96464C4361C908FE8B6CA2336306C';
+    const vvvDiemPool = '0x01271A205e3F37cbfC9B353170D726060E193C0D';
+
     try {
       let timeframe = 'minute';
       let aggregate = 15;
@@ -231,18 +264,18 @@ class DataFeedManager {
       else if (interval === '15m') { timeframe = 'minute'; aggregate = 15; }
       else if (interval === '1h') { timeframe = 'hour'; aggregate = 1; }
       else if (interval === '4h') { timeframe = 'hour'; aggregate = 4; }
-      else if (interval === '1d') { timeframe = 'day'; aggregate = 1; }
+      else if (interval === '1d' || interval === '1D') { timeframe = 'day'; aggregate = 1; }
       else if (interval.endsWith('m')) { timeframe = 'minute'; aggregate = parseInt(interval) || 15; }
       else if (interval.endsWith('h')) { timeframe = 'hour'; aggregate = parseInt(interval) || 1; }
       else if (interval.endsWith('d') || interval.endsWith('D')) { timeframe = 'day'; aggregate = 1; }
 
-      const url = `https://api.geckoterminal.com/api/v2/networks/base/pools/${pool}/ohlcv/${timeframe}?aggregate=${aggregate}&limit=${Math.min(limit, 100)}`;
+      const url = `https://api.geckoterminal.com/api/v2/networks/base/pools/${diemUsdcPool}/ohlcv/${timeframe}?aggregate=${aggregate}&limit=${Math.min(limit, 100)}`;
       const res = await fetch(url, { headers: { Accept: 'application/json' } });
       if (res.ok) {
         const json = await res.json();
         if (json.data && json.data.attributes && json.data.attributes.ohlcv_list && json.data.attributes.ohlcv_list.length > 0) {
           const list = [...json.data.attributes.ohlcv_list].reverse();
-          return list.map((item) => {
+          const validBars = list.map((item) => {
             const time = item[0];
             const open = parseFloat(item[1]);
             const high = parseFloat(item[2]);
@@ -259,46 +292,73 @@ class DataFeedManager {
               color: close >= open ? '#089981' : '#f23645'
             };
           });
+
+          // Sanity check: Ensure prices are realistic USD values for DIEM (> 100)
+          if (validBars.length > 0 && validBars[validBars.length - 1].close > 100) {
+            return validBars;
+          }
         }
       }
-    } catch (e) {}
+    } catch (e) {
+      console.warn('[DataFeed] GeckoTerminal DIEM fetch error:', e);
+    }
 
-    // Fallback using live DexScreener price
+    // Fallback: Fetch live USD price from DexScreener (either pair or token endpoint)
+    let livePrice = 1960.0;
     try {
-      const dsRes = await fetch(`https://api.dexscreener.com/latest/dex/pairs/base/${pool}`);
+      const dsRes = await fetch(`https://api.dexscreener.com/latest/dex/pairs/base/${diemUsdcPool}`);
       if (dsRes.ok) {
         const dsJson = await dsRes.json();
-        const livePrice = parseFloat(dsJson?.pair?.priceUsd) || 1959.39;
-        return this.generateFallbackKlines(interval, limit, livePrice);
+        const p = parseFloat(dsJson?.pair?.priceUsd || dsJson?.pairs?.[0]?.priceUsd);
+        if (p && !isNaN(p) && p > 100) livePrice = p;
       }
-    } catch (e) {}
+    } catch (e) {
+      try {
+        const dsRes2 = await fetch(`https://api.dexscreener.com/latest/dex/pairs/base/${vvvDiemPool}`);
+        if (dsRes2.ok) {
+          const dsJson2 = await dsRes2.json();
+          const p = parseFloat(dsJson2?.pair?.priceUsd || dsJson2?.pairs?.[0]?.priceUsd);
+          if (p && !isNaN(p) && p > 100) livePrice = p;
+        }
+      } catch (e2) {}
+    }
 
-    return this.generateFallbackKlines(interval, limit, 1959.39);
+    return this.generateFallbackKlines(interval, limit, livePrice);
   }
 
   subscribeDiem(interval, callback) {
-    const pool = '0x01271A205e3F37cbfC9B353170D726060E193C0D';
-    let lastPrice = 1959.39;
+    const diemUsdcPool = '0x4067B61146E96464C4361C908FE8B6CA2336306C';
+    const vvvDiemPool = '0x01271A205e3F37cbfC9B353170D726060E193C0D';
+    let lastPrice = 1960.0;
 
     const poll = async () => {
       try {
-        const res = await fetch(`https://api.dexscreener.com/latest/dex/pairs/base/${pool}`);
+        const res = await fetch(`https://api.dexscreener.com/latest/dex/pairs/base/${diemUsdcPool}`);
         if (res.ok) {
           const json = await res.json();
-          const p = parseFloat(json?.pair?.priceUsd);
-          if (p && !isNaN(p)) lastPrice = p;
+          const p = parseFloat(json?.pair?.priceUsd || json?.pairs?.[0]?.priceUsd);
+          if (p && !isNaN(p) && p > 100) lastPrice = p;
         }
-      } catch (e) {}
+      } catch (e) {
+        try {
+          const res2 = await fetch(`https://api.dexscreener.com/latest/dex/pairs/base/${vvvDiemPool}`);
+          if (res2.ok) {
+            const json2 = await res2.json();
+            const p2 = parseFloat(json2?.pair?.priceUsd || json2?.pairs?.[0]?.priceUsd);
+            if (p2 && !isNaN(p2) && p2 > 100) lastPrice = p2;
+          }
+        } catch (e2) {}
+      }
 
       const now = Math.floor(Date.now() / 1000);
       const bucketTime = DataFeedManager.getBucketTime(now, interval);
       callback({
         time: bucketTime,
         open: lastPrice,
-        high: lastPrice * (1 + (Math.random() * 0.0015)),
-        low: lastPrice * (1 - (Math.random() * 0.0015)),
+        high: lastPrice * (1 + (Math.random() * 0.001)),
+        low: lastPrice * (1 - (Math.random() * 0.001)),
         close: lastPrice,
-        volume: Math.random() * 10 + 1,
+        volume: Math.random() * 5 + 0.5,
         isSynthetic: true,
         color: '#089981'
       });
@@ -313,16 +373,16 @@ class DataFeedManager {
     const candles = [];
     let price = basePrice;
     const nowSec = Math.floor(Date.now() / 1000);
-    const stepSec = 60;
-    const volatility = basePrice * 0.005;
+    const stepSec = DataFeedManager.intervalToSeconds(interval);
+    const volatility = basePrice * 0.003;
 
     for (let i = limit; i > 0; i--) {
       const time = nowSec - (i * stepSec);
       const delta = (Math.random() - 0.49) * volatility;
       const open = price;
       const close = price + delta;
-      const high = Math.max(open, close) + Math.random() * (volatility * 0.6);
-      const low = Math.min(open, close) - Math.random() * (volatility * 0.6);
+      const high = Math.max(open, close) + Math.random() * (volatility * 0.5);
+      const low = Math.min(open, close) - Math.random() * (volatility * 0.5);
       const volume = Math.random() * 15 + 2;
       price = close;
       candles.push({

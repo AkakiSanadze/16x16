@@ -297,7 +297,60 @@ class AppController {
       });
     }
 
-    // Theme selector
+    // Dropdown for extra global timeframes
+    const btnTfMore = document.getElementById('btn-global-tf-more');
+    const menuTf = document.getElementById('global-tf-menu');
+    if (btnTfMore && menuTf) {
+      btnTfMore.addEventListener('click', (e) => {
+        e.stopPropagation();
+        menuTf.classList.toggle('open');
+      });
+    }
+
+    // Quick Theme Switcher Button (1-Click)
+    const btnQuickTheme = document.getElementById('btn-quick-theme');
+    if (btnQuickTheme) {
+      btnQuickTheme.addEventListener('click', () => {
+        const order = ['dark', 'oled', 'light'];
+        const current = window.chartManager.currentTheme || 'dark';
+        const next = order[(order.indexOf(current) + 1) % order.length];
+        this.applyTheme(next);
+        if (window.dualScreenManager) window.dualScreenManager.broadcastTheme(next);
+        this.showToast('თემა', `გააქტიურდა: ${next.toUpperCase()}`, 'info');
+      });
+    }
+
+    // Sandwich / Settings Dropdown Menu
+    const btnSandwich = document.getElementById('btn-app-sandwich');
+    const menuSandwich = document.getElementById('sandwich-menu');
+    if (btnSandwich && menuSandwich) {
+      btnSandwich.addEventListener('click', (e) => {
+        e.stopPropagation();
+        menuSandwich.classList.toggle('open');
+      });
+    }
+
+    // Sandwich theme options
+    document.querySelectorAll('.theme-opt').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const theme = btn.dataset.theme;
+        this.applyTheme(theme);
+        if (window.dualScreenManager) window.dualScreenManager.broadcastTheme(theme);
+        if (menuSandwich) menuSandwich.classList.remove('open');
+      });
+    });
+
+    // Close open menus when clicking outside
+    document.addEventListener('click', (e) => {
+      if (menuSandwich && !menuSandwich.contains(e.target) && !btnSandwich.contains(e.target)) {
+        menuSandwich.classList.remove('open');
+      }
+      if (menuTf && !menuTf.contains(e.target) && !btnTfMore.contains(e.target)) {
+        menuTf.classList.remove('open');
+      }
+    });
+
+    // Native theme selector fallback
     const themeSelect = document.getElementById('select-theme');
     if (themeSelect) {
       themeSelect.addEventListener('change', (e) => {
@@ -436,6 +489,19 @@ class AppController {
     window.chartManager.setTheme(theme);
     const sel = document.getElementById('select-theme');
     if (sel) sel.value = theme;
+
+    const lblQuick = document.getElementById('lbl-current-theme');
+    if (lblQuick) {
+      lblQuick.textContent = theme === 'oled' ? 'OLED' : (theme === 'light' ? 'Light' : 'Dark');
+    }
+
+    document.querySelectorAll('.theme-opt').forEach((btn) => {
+      if (btn.dataset.theme === theme) {
+        btn.classList.add('active');
+      } else {
+        btn.classList.remove('active');
+      }
+    });
   }
 
   setupHotkeys() {
