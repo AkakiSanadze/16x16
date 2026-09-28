@@ -617,6 +617,8 @@ class AppController {
           window.drawingEngine?.setTool('horizontal');
         } else if (key === 'f') {
           window.drawingEngine?.setTool('fibonacci');
+        } else if (key === 'b') {
+          window.drawingEngine?.setTool('rectangle');
         } else if (key === 'm') {
           window.drawingEngine?.setTool('ruler');
         } else if (key === 'c') {

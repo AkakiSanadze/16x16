@@ -8,6 +8,36 @@ class AlertsManager {
     this.audioCtx = null;
     this.hasNotificationPermission = false;
     this.initNotifications();
+    this.loadFromStorage();
+  }
+
+  async loadFromStorage() {
+    try {
+      if (window.storageManager) {
+        const saved = await window.storageManager.get('settings', 'alerts');
+        if (saved && Array.isArray(saved)) {
+          this.alerts = saved;
+          return;
+        }
+      }
+      const raw = localStorage.getItem('16x16_price_alerts');
+      if (raw) {
+        this.alerts = JSON.parse(raw);
+      }
+    } catch (e) {
+      console.warn('[Alerts] Error loading alerts from storage:', e);
+    }
+  }
+
+  async saveToStorage() {
+    try {
+      if (window.storageManager) {
+        await window.storageManager.set('settings', { key: 'alerts', value: this.alerts });
+      }
+      localStorage.setItem('16x16_price_alerts', JSON.stringify(this.alerts));
+    } catch (e) {
+      console.warn('[Alerts] Error saving alerts to storage:', e);
+    }
   }
 
   initNotifications() {
@@ -87,12 +117,14 @@ class AlertsManager {
       createdAt: Date.now()
     };
     this.alerts.push(alert);
+    this.saveToStorage();
     this.playAlertSound('ping');
     return alert;
   }
 
   removeAlert(alertId) {
     this.alerts = this.alerts.filter((a) => a.id !== alertId);
+    this.saveToStorage();
   }
 
   getAlertsForChart(chartId) {
@@ -101,6 +133,7 @@ class AlertsManager {
 
   checkPrice(symbol, currentPrice) {
     const sym = symbol.toUpperCase();
+    let stateChanged = false;
     this.alerts.forEach((alert) => {
       if (!alert.active || alert.triggered || alert.symbol !== sym) return;
 
@@ -114,9 +147,13 @@ class AlertsManager {
       if (triggered) {
         alert.triggered = true;
         alert.active = false;
+        stateChanged = true;
         this.triggerAlert(alert, currentPrice);
       }
     });
+    if (stateChanged) {
+      this.saveToStorage();
+    }
   }
 
   triggerAlert(alert, currentPrice) {

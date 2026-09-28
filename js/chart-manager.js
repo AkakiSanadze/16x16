@@ -131,6 +131,7 @@ class ChartManager {
           <button class="btn-symbol" title="შეცვალეთ წყვილი" onclick="window.app.openSymbolSearch(${id})">
             <span class="symbol-text">${config.symbol}</span>
             <span class="badge exchange-badge">${config.exchange.toUpperCase()}</span>
+            <span class="badge offline-badge" id="offline-badge-${id}" style="display: none; background: rgba(242, 54, 69, 0.2); color: #ff5252; font-size: 8px; border: 1px solid rgba(242, 54, 69, 0.4);" title="ქსელის შეფერხება: სათადარიგო ოფლაინ მონაცემები">OFFLINE</span>
           </button>
           
           <div class="dropdown interval-dropdown">
@@ -797,6 +798,11 @@ class ChartManager {
       );
 
       wrapper.candles = klines;
+      const isFallback = Boolean(klines && klines.length > 0 && klines[0].isFallback);
+      const offlineBadge = document.getElementById(`offline-badge-${id}`);
+      if (offlineBadge) {
+        offlineBadge.style.display = isFallback ? 'inline-block' : 'none';
+      }
       this.applyDataToChart(wrapper, klines);
 
       // Subscribe to real-time tick updates
