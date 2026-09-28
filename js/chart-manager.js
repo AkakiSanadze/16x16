@@ -93,13 +93,21 @@ class ChartManager {
       const cell = this.createChartCellDOM(i, config);
       this.container.appendChild(cell);
 
-      // Create Chart Wrapper
-      const chartWrapper = await this.setupChartInstance(cell, config);
+      // Create Chart Wrapper synchronously
+      const chartWrapper = this.setupChartInstance(cell, config);
       this.charts.set(i, chartWrapper);
     }
 
     this.setupResizeObserver();
     this.updateVisibilityByLayout();
+    this.reflowAllCharts();
+
+    // Load data for all 16 charts concurrently in parallel
+    const loadPromises = [];
+    this.charts.forEach((w) => {
+      loadPromises.push(this.loadChartData(w));
+    });
+    await Promise.all(loadPromises);
   }
 
   createChartCellDOM(id, config) {
@@ -209,7 +217,7 @@ class ChartManager {
   /**
    * Instantiate Lightweight Charts canvas and indicator series
    */
-  async setupChartInstance(cellDOM, config) {
+  setupChartInstance(cellDOM, config) {
     const id = config.id;
     const canvasContainer = cellDOM.querySelector(`#canvas-container-${id}`);
     const colors = this.getThemeColors();
@@ -390,9 +398,6 @@ class ChartManager {
       });
       this.isSyncingCrosshair = false;
     });
-
-    // Load initial data and subscribe
-    await this.loadChartData(wrapper);
 
     return wrapper;
   }
