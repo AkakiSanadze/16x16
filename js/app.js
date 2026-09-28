@@ -327,6 +327,14 @@ class AppController {
       btnSandwich.addEventListener('click', (e) => {
         e.stopPropagation();
         menuSandwich.classList.toggle('open');
+        if (menuSandwich.classList.contains('open')) {
+          menuSandwich.style.right = '0px';
+          const rect = menuSandwich.getBoundingClientRect();
+          if (rect.right > window.innerWidth - 10) {
+            const overflow = rect.right - (window.innerWidth - 10);
+            menuSandwich.style.right = `${overflow}px`;
+          }
+        }
       });
     }
 
@@ -339,6 +347,15 @@ class AppController {
         if (menuSandwich) menuSandwich.classList.remove('open');
       });
     });
+
+    // Close sandwich menu when any item is chosen
+    if (menuSandwich) {
+      menuSandwich.querySelectorAll('.sandwich-item').forEach((item) => {
+        item.addEventListener('click', () => {
+          menuSandwich.classList.remove('open');
+        });
+      });
+    }
 
     // Close open menus when clicking outside
     document.addEventListener('click', (e) => {

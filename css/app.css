@@ -214,15 +214,10 @@ html, body {
   background-color: var(--bg-secondary);
   border-bottom: 1px solid var(--border-color);
   padding: 0 10px;
-  z-index: 100;
+  position: relative;
+  z-index: 1500;
   gap: 10px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-}
-
-.top-navbar::-webkit-scrollbar {
-  display: none;
+  overflow: visible !important;
 }
 
 .nav-left, .nav-center, .nav-right {
@@ -761,17 +756,17 @@ body.zen-mode .main-wrapper {
 
 .dropdown-menu {
   position: absolute;
-  top: 100%;
+  top: calc(100% + 4px);
   left: 0;
   background-color: var(--bg-secondary);
   border: 1px solid var(--border-color);
   border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.7);
   display: none;
-  z-index: 1000;
+  z-index: 5000;
   padding: 6px;
   min-width: 140px;
-  max-height: 300px;
+  max-height: 380px;
   overflow-y: auto;
 }
 
@@ -863,17 +858,17 @@ body.zen-mode .main-wrapper {
 
 .sandwich-menu {
   position: absolute;
-  top: 100%;
+  top: calc(100% + 4px);
   right: 0;
   left: auto;
   background-color: var(--bg-secondary);
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.75);
   padding: 8px;
-  min-width: 220px;
+  min-width: 230px;
   display: none;
-  z-index: 1050;
+  z-index: 5000;
 }
 
 .sandwich-menu.open {
@@ -1011,4 +1006,40 @@ body.theme-light #btn-quick-theme:hover {
   background-color: #f6f8fa;
   border-color: #0969da;
 }
+
+/* OLED Theme Overrides for Sandwich Menu & Navbar Additions */
+body.theme-oled .sandwich-menu {
+  background-color: #05070a;
+  border-color: #161b22;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.95);
+}
+
+body.theme-oled .sandwich-item:hover {
+  background-color: #0d1117;
+  color: var(--accent-cyan);
+}
+
+body.theme-oled .btn-sandwich,
+body.theme-oled #btn-quick-theme {
+  background-color: #05070a;
+  border-color: #161b22;
+  color: #f0f6fc;
+}
+
+body.theme-oled .btn-sandwich:hover,
+body.theme-oled #btn-quick-theme:hover {
+  background-color: #0d1117;
+  border-color: var(--accent-cyan);
+}
+
+/* Responsive Navbar Refinements for Compact Displays */
+@media (max-width: 1200px) {
+  .btn-nav span:not(#radar-summary-text) {
+    display: none;
+  }
+  .toggle-label span {
+    display: none;
+  }
+}
+
 
