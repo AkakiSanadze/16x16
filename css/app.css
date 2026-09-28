@@ -501,6 +501,65 @@ html, body {
   to { transform: rotate(360deg); }
 }
 
+.btn-icon.spinning svg, svg.spinning {
+  animation: spin 0.6s linear infinite;
+}
+
+/* Chart Indicators Bar (Floating in top-left of canvas) */
+.chart-indicators-bar {
+  position: absolute;
+  top: 6px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 4;
+  pointer-events: auto;
+}
+
+.ind-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(17, 21, 28, 0.75);
+  backdrop-filter: blur(2px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.ind-pill:hover {
+  background: rgba(23, 29, 38, 0.95);
+  color: var(--text-primary);
+  border-color: var(--accent-cyan);
+}
+
+.ind-pill.active {
+  color: var(--text-primary);
+}
+
+.ind-pill.active.pill-vol { color: #00E676; border-color: rgba(0, 230, 118, 0.4); }
+.ind-pill.active.pill-bb { color: #2962FF; border-color: rgba(41, 98, 255, 0.4); }
+.ind-pill.active.pill-rsi { color: #E040FB; border-color: rgba(224, 64, 251, 0.4); }
+.ind-pill.active.pill-macd { color: #00E5FF; border-color: rgba(0, 229, 255, 0.4); }
+
+.ind-pill.disabled {
+  opacity: 0.4;
+  text-decoration: line-through;
+}
+
+.ind-pill .eye-icon {
+  width: 9px;
+  height: 9px;
+  opacity: 0.7;
+}
+
 /* ---------------- Watchlist Sidebar ---------------- */
 .watchlist-sidebar {
   width: 240px;

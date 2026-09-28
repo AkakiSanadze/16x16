@@ -192,10 +192,16 @@ class AppController {
         this.openSymbolSearch(window.chartManager.activeChartId);
       }
 
-      // F11 or Esc for Zen Mode
+      // F11 for Zen Mode
       if (e.key === 'F11') {
         e.preventDefault();
         this.toggleZenMode();
+      }
+
+      // R for Refresh All (TradingView style shortcut)
+      if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey && !['input', 'textarea', 'select'].includes(document.activeElement?.tagName?.toLowerCase())) {
+        e.preventDefault();
+        window.chartManager.refreshAllCharts();
       }
 
       // Esc closes open modals or menus

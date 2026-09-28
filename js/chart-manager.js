@@ -154,6 +154,9 @@ class ChartManager {
         </div>
 
         <div class="header-right">
+          <button class="btn-icon btn-refresh-chart" id="btn-refresh-${id}" title="ჩარტის განახლება (Refresh)" onclick="window.chartManager.refreshChart(${id})">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
           <button class="btn-icon" title="ინდიკატორები" onclick="window.app.openIndicatorModal(${id})">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
           </button>
@@ -171,6 +174,7 @@ class ChartManager {
       </div>
 
       <div class="chart-canvas-container" id="canvas-container-${id}">
+        <div class="chart-indicators-bar" id="ind-bar-${id}"></div>
         <div class="chart-loader" id="loader-${id}">
           <div class="spinner"></div>
         </div>
@@ -317,7 +321,6 @@ class ChartManager {
       priceLineVisible: false
     });
     chart.priceScale('rsi_scale').applyOptions({
-      scaleMargins: { top: 0.75, bottom: 0.02 },
       borderColor: colors.border
     });
 
@@ -339,7 +342,6 @@ class ChartManager {
       priceLineVisible: false
     });
     chart.priceScale('macd_scale').applyOptions({
-      scaleMargins: { top: 0.65, bottom: 0.12 },
       borderColor: colors.border
     });
 
@@ -358,16 +360,31 @@ class ChartManager {
       unsubscribeWs: null
     };
 
+    // Apply initial scale margins based on indicators
+    this.updateScaleMargins(wrapper);
+
     // Crosshair synchronization
     chart.subscribeCrosshairMove((param) => {
-      if (!this.crosshairSync || this.isSyncingCrosshair || !param.time) return;
+      if (!this.crosshairSync || this.isSyncingCrosshair) return;
+
+      if (!param || !param.time || !param.point) {
+        this.charts.forEach((otherWrapper, otherId) => {
+          if (otherId !== id && otherWrapper.chart) {
+            try {
+              otherWrapper.chart.clearCrosshairPosition();
+            } catch (e) {}
+          }
+        });
+        return;
+      }
 
       this.isSyncingCrosshair = true;
       this.charts.forEach((otherWrapper, otherId) => {
-        if (otherId !== id && otherWrapper.chart) {
+        if (otherId !== id && otherWrapper.chart && otherWrapper.candles && otherWrapper.candles.length > 0) {
           try {
-            // Find closest candle time on other chart
-            otherWrapper.chart.setCrosshairPosition(0, param.time, otherWrapper.mainSeries);
+            const candle = otherWrapper.candles.find((x) => x.time === param.time);
+            const price = candle ? candle.close : otherWrapper.candles[otherWrapper.candles.length - 1].close;
+            otherWrapper.chart.setCrosshairPosition(price, param.time, otherWrapper.mainSeries);
           } catch (e) {}
         }
       });
@@ -378,6 +395,173 @@ class ChartManager {
     await this.loadChartData(wrapper);
 
     return wrapper;
+  }
+
+  /**
+   * Dynamically configure non-overlapping vertical scale margins
+   */
+  updateScaleMargins(wrapper) {
+    if (this.hideAllIndicators) {
+      wrapper.chart.priceScale('right').applyOptions({
+        scaleMargins: { top: 0.05, bottom: 0.05 }
+      });
+      return;
+    }
+
+    const hasMACD = wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled);
+    const hasRSI = wrapper.config.indicators.some((ind) => ind.id === 'rsi' && ind.enabled);
+
+    if (hasMACD && hasRSI) {
+      // 3 separate vertical zones:
+      // Zone 1: Main Candles (top 0.05 to 0.50)
+      wrapper.chart.priceScale('right').applyOptions({
+        scaleMargins: { top: 0.05, bottom: 0.50 }
+      });
+      // Volume: bottom of main candle zone
+      wrapper.volumeSeries.priceScale().applyOptions({
+        scaleMargins: { top: 0.38, bottom: 0.50 }
+      });
+      // Zone 2: MACD Pane (0.52 to 0.75)
+      wrapper.chart.priceScale('macd_scale').applyOptions({
+        scaleMargins: { top: 0.52, bottom: 0.25 }
+      });
+      // Zone 3: RSI Pane (0.77 to 0.98)
+      wrapper.chart.priceScale('rsi_scale').applyOptions({
+        scaleMargins: { top: 0.77, bottom: 0.02 }
+      });
+    } else if (hasMACD && !hasRSI) {
+      // 2 separate vertical zones:
+      // Zone 1: Main Candles (top 0.05 to 0.68)
+      wrapper.chart.priceScale('right').applyOptions({
+        scaleMargins: { top: 0.05, bottom: 0.32 }
+      });
+      wrapper.volumeSeries.priceScale().applyOptions({
+        scaleMargins: { top: 0.55, bottom: 0.32 }
+      });
+      // Zone 2: MACD Pane (0.70 to 0.98)
+      wrapper.chart.priceScale('macd_scale').applyOptions({
+        scaleMargins: { top: 0.70, bottom: 0.02 }
+      });
+    } else if (!hasMACD && hasRSI) {
+      // 2 separate vertical zones:
+      // Zone 1: Main Candles (top 0.05 to 0.68)
+      wrapper.chart.priceScale('right').applyOptions({
+        scaleMargins: { top: 0.05, bottom: 0.32 }
+      });
+      wrapper.volumeSeries.priceScale().applyOptions({
+        scaleMargins: { top: 0.55, bottom: 0.32 }
+      });
+      // Zone 2: RSI Pane (0.70 to 0.98)
+      wrapper.chart.priceScale('rsi_scale').applyOptions({
+        scaleMargins: { top: 0.70, bottom: 0.02 }
+      });
+    } else {
+      // Pure candles (+ optional volume)
+      wrapper.chart.priceScale('right').applyOptions({
+        scaleMargins: { top: 0.05, bottom: 0.08 }
+      });
+      wrapper.volumeSeries.priceScale().applyOptions({
+        scaleMargins: { top: 0.82, bottom: 0.02 }
+      });
+    }
+  }
+
+  /**
+   * Update Floating Indicator Pill Bar on Chart Canvas
+   */
+  updateIndicatorBarDOM(wrapper) {
+    const bar = document.getElementById(`ind-bar-${wrapper.id}`);
+    if (!bar) return;
+
+    if (this.hideAllIndicators) {
+      bar.innerHTML = '<span class="ind-pill disabled" title="Clean Mode აქტიურია">ინდიკატორები: Off</span>';
+      return;
+    }
+
+    const items = [
+      { id: 'volume', label: 'Vol', class: 'pill-vol' },
+      { id: 'bb', label: 'BB (20,2)', class: 'pill-bb' },
+      { id: 'rsi', label: 'RSI (14)', class: 'pill-rsi' },
+      { id: 'macd', label: 'MACD', class: 'pill-macd' }
+    ];
+
+    bar.innerHTML = items.map((item) => {
+      const configInd = wrapper.config.indicators.find((i) => i.id === item.id);
+      const isEnabled = configInd ? configInd.enabled : false;
+      const eyeIcon = isEnabled
+        ? '<svg class="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>'
+        : '<svg class="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m2 2 20 20"/><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/></svg>';
+
+      return `
+        <span class="ind-pill ${item.class} ${isEnabled ? 'active' : 'disabled'}"
+              title="დააჭირეთ ${item.label}-ის ჩასართავად/გამოსართავად"
+              onclick="window.chartManager.toggleIndicator(${wrapper.id}, '${item.id}')">
+          ${eyeIcon}
+          <span>${item.label}</span>
+        </span>
+      `;
+    }).join('');
+  }
+
+  /**
+   * Toggle a specific indicator on a chart directly
+   */
+  toggleIndicator(chartId, indId) {
+    const wrapper = this.charts.get(chartId);
+    if (!wrapper) return;
+
+    let found = wrapper.config.indicators.find((i) => i.id === indId);
+    if (found) {
+      found.enabled = !found.enabled;
+    } else {
+      wrapper.config.indicators.push({ id: indId, enabled: true });
+    }
+
+    this.applyDataToChart(wrapper, wrapper.candles);
+    if (window.app && window.app.saveCurrentState) {
+      window.app.saveCurrentState();
+    }
+  }
+
+  /**
+   * Refresh a single chart
+   */
+  async refreshChart(id) {
+    const wrapper = this.charts.get(id);
+    if (!wrapper) return;
+
+    const btn = document.getElementById(`btn-refresh-${id}`);
+    if (btn) btn.classList.add('spinning');
+
+    await this.loadChartData(wrapper);
+
+    if (btn) {
+      setTimeout(() => btn.classList.remove('spinning'), 600);
+    }
+    if (window.showToast) {
+      window.showToast('განახლება', `${wrapper.config.symbol} (${wrapper.config.interval}) განახლდა`, 'info');
+    }
+  }
+
+  /**
+   * Refresh all 16 charts simultaneously
+   */
+  async refreshAllCharts() {
+    const btn = document.getElementById('btn-refresh-all');
+    if (btn) btn.classList.add('spinning');
+
+    const promises = [];
+    this.charts.forEach((wrapper) => {
+      promises.push(this.loadChartData(wrapper));
+    });
+    await Promise.all(promises);
+
+    if (btn) {
+      setTimeout(() => btn.classList.remove('spinning'), 600);
+    }
+    if (window.showToast) {
+      window.showToast('განახლება', 'ყველა 16 ჩარტი წარმატებით განახლდა', 'success');
+    }
   }
 
   /**
@@ -434,13 +618,21 @@ class ChartManager {
 
     wrapper.mainSeries.setData(displayCandles);
 
-    // Volume series
-    const volData = candles.map((c) => ({
-      time: c.time,
-      value: c.volume,
-      color: c.close >= c.open ? 'rgba(8, 153, 129, 0.4)' : 'rgba(242, 54, 69, 0.4)'
-    }));
-    wrapper.volumeSeries.setData(volData);
+    // Update dynamic scale margins
+    this.updateScaleMargins(wrapper);
+
+    // Volume series (Honors toggle and Clean Mode)
+    const hasVol = wrapper.config.indicators.some((ind) => ind.id === 'volume' && ind.enabled);
+    if (hasVol && !this.hideAllIndicators) {
+      const volData = candles.map((c) => ({
+        time: c.time,
+        value: c.volume,
+        color: c.close >= c.open ? 'rgba(8, 153, 129, 0.4)' : 'rgba(242, 54, 69, 0.4)'
+      }));
+      wrapper.volumeSeries.setData(volData);
+    } else {
+      wrapper.volumeSeries.setData([]);
+    }
 
     // Indicators calculations
     if (!this.hideAllIndicators) {
@@ -482,7 +674,8 @@ class ChartManager {
       // 4. Custom Pine Script Indicators
       this.reapplyCustomPineScripts(wrapper);
     } else {
-      // Clear indicators in Clean Mode
+      // Clear all indicators in Clean Mode
+      wrapper.volumeSeries.setData([]);
       wrapper.bbSeries.upper.setData([]);
       wrapper.bbSeries.middle.setData([]);
       wrapper.bbSeries.lower.setData([]);
@@ -491,6 +684,9 @@ class ChartManager {
       wrapper.macdSeries.signal.setData([]);
       wrapper.macdSeries.hist.setData([]);
     }
+
+    // Update indicator pill bar DOM
+    this.updateIndicatorBarDOM(wrapper);
 
     // Update Header Price Ticker
     const lastCandle = candles[candles.length - 1];
@@ -515,12 +711,15 @@ class ChartManager {
     // Update main series
     wrapper.mainSeries.update(liveCandle);
 
-    // Update volume
-    wrapper.volumeSeries.update({
-      time: liveCandle.time,
-      value: liveCandle.volume,
-      color: liveCandle.close >= liveCandle.open ? 'rgba(8, 153, 129, 0.4)' : 'rgba(242, 54, 69, 0.4)'
-    });
+    // Update volume only if enabled and not hidden
+    const hasVol = wrapper.config.indicators.some((ind) => ind.id === 'volume' && ind.enabled);
+    if (hasVol && !this.hideAllIndicators) {
+      wrapper.volumeSeries.update({
+        time: liveCandle.time,
+        value: liveCandle.volume,
+        color: liveCandle.close >= liveCandle.open ? 'rgba(8, 153, 129, 0.4)' : 'rgba(242, 54, 69, 0.4)'
+      });
+    }
 
     // Check alerts
     window.alertsManager.checkPrice(wrapper.config.symbol, liveCandle.close);
