@@ -18,7 +18,7 @@ class AppController {
     if ('caches' in window) {
       caches.keys().then((keys) => {
         keys.forEach((key) => {
-          if (key !== 'multi-chart-16x16-v7') {
+          if (key !== 'multi-chart-16x16-v10') {
             console.log('[Cache] Purging outdated cache:', key);
             caches.delete(key);
           }
@@ -27,7 +27,7 @@ class AppController {
     }
 
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=9').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=10').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
@@ -53,16 +53,17 @@ class AppController {
       });
     }
 
-    // 2. Load Workspaces
-    await this.loadWorkspaces();
-
-    // 3. Initialize Top Controls & Events
+    // 2. Initialize Top Controls & Events immediately
     this.setupNavbarEvents();
     this.setupHotkeys();
     this.setupModals();
     this.setupWatchlist();
     this.setupConfluenceRadar();
     this.setupDualScreen();
+    this.setupDrawingToolbar();
+
+    // 3. Load Workspaces & Charts
+    await this.loadWorkspaces();
 
     // 4. Request Notifications
     window.alertsManager.requestPermission();
@@ -314,6 +315,69 @@ class AppController {
     }
   }
 
+  setupDrawingToolbar() {
+    // Tool selection buttons
+    document.querySelectorAll('.btn-draw-tool').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tool = btn.dataset.tool;
+        if (window.drawingEngine) {
+          window.drawingEngine.setTool(tool);
+        }
+      });
+    });
+
+    // Color swatches
+    document.querySelectorAll('.color-swatch').forEach((swatch) => {
+      swatch.addEventListener('click', () => {
+        const color = swatch.dataset.color;
+        if (window.drawingEngine) {
+          window.drawingEngine.setColor(color);
+        }
+      });
+    });
+
+    // MTF Sync toggle
+    const btnSync = document.getElementById('btn-draw-sync');
+    if (btnSync) {
+      btnSync.addEventListener('click', () => {
+        if (window.drawingEngine) {
+          window.drawingEngine.toggleSyncMTF();
+        }
+      });
+    }
+
+    // Hide / Show drawings
+    const btnVis = document.getElementById('btn-draw-visibility');
+    if (btnVis) {
+      btnVis.addEventListener('click', () => {
+        if (window.drawingEngine) {
+          window.drawingEngine.toggleVisibility();
+        }
+      });
+    }
+
+    // Clear / Delete drawing
+    const btnClear = document.getElementById('btn-draw-clear');
+    if (btnClear) {
+      btnClear.addEventListener('click', () => {
+        if (window.drawingEngine) {
+          if (window.drawingEngine.selectedDrawingId) {
+            window.drawingEngine.deleteSelected();
+          } else {
+            if (confirm('გსურთ ყველა ნახაზის გასუფთავება?')) {
+              window.drawingEngine.clearAllDrawings();
+            }
+          }
+        }
+      });
+      btnClear.addEventListener('dblclick', () => {
+        if (window.drawingEngine) {
+          window.drawingEngine.clearAllDrawings();
+        }
+      });
+    }
+  }
+
   applyTheme(theme) {
     document.body.className = `theme-${theme}`;
     window.chartManager.setTheme(theme);
@@ -323,6 +387,35 @@ class AppController {
 
   setupHotkeys() {
     window.addEventListener('keydown', (e) => {
+      const isInput = ['input', 'textarea', 'select'].includes(document.activeElement?.tagName?.toLowerCase());
+
+      // Delete or Backspace deletes active selected drawing
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !isInput) {
+        if (window.drawingEngine && window.drawingEngine.selectedDrawingId) {
+          e.preventDefault();
+          window.drawingEngine.deleteSelected();
+          return;
+        }
+      }
+
+      // Drawing tool shortcuts (when not typing in form field)
+      if (!isInput && !e.metaKey && !e.ctrlKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'v') {
+          window.drawingEngine?.setTool('cursor');
+        } else if (key === 't') {
+          window.drawingEngine?.setTool('trendline');
+        } else if (key === 'h') {
+          window.drawingEngine?.setTool('horizontal');
+        } else if (key === 'f') {
+          window.drawingEngine?.setTool('fibonacci');
+        } else if (key === 'm') {
+          window.drawingEngine?.setTool('ruler');
+        } else if (key === 'c') {
+          window.drawingEngine?.setTool('channel');
+        }
+      }
+
       // Cmd+K or Ctrl+K for Symbol Search
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -336,13 +429,16 @@ class AppController {
       }
 
       // R for Refresh All (TradingView style shortcut)
-      if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey && !['input', 'textarea', 'select'].includes(document.activeElement?.tagName?.toLowerCase())) {
+      if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey && !isInput) {
         e.preventDefault();
         window.chartManager.refreshAllCharts();
       }
 
-      // Esc closes open modals or menus
+      // Esc closes open modals or menus, or resets drawing tool to cursor
       if (e.key === 'Escape') {
+        if (window.drawingEngine && window.drawingEngine.activeTool !== 'cursor') {
+          window.drawingEngine.setTool('cursor');
+        }
         this.closeAllModals();
         if (window.chartManager.soloChartId !== null) {
           window.chartManager.toggleSoloView(window.chartManager.soloChartId);

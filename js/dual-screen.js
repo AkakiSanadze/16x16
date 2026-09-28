@@ -106,9 +106,18 @@ class DualScreenManager {
           }
           break;
 
+        case 'DRAWINGS_UPDATED':
+          if (window.drawingEngine) {
+            window.drawingEngine.applyRemoteDrawings(data.drawingsData);
+          }
+          break;
+
         case 'SECONDARY_CONNECTED':
           this.isDualActive = true;
           this.updateUI();
+          if (window.drawingEngine && !this.isSecondary) {
+            window.drawingEngine.broadcastDrawingUpdate();
+          }
           if (window.showToast && !this.isSecondary) {
             window.showToast('2 ეკრანი', 'მეორე მონიტორი წარმატებით დაკავშირდა 🖥️', 'success');
           }

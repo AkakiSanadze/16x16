@@ -1,0 +1,730 @@
+/**
+ * Professional Drawing Tools Engine & Multi-Timeframe Synchronization.
+ * Supports: Trendline, Horizontal Line, Fibonacci Retracement, Rectangle (Supply/Demand),
+ * Price Range (Measure Ruler), and Parallel Channel.
+ * Canonical coordinate storage: { symbol, time, price }.
+ * Real-time synchronization across all 16 charts and across dual monitors via BroadcastChannel.
+ */
+class DrawingEngine {
+  constructor() {
+    this.activeTool = 'cursor'; // 'cursor', 'trendline', 'horizontal', 'fibonacci', 'rectangle', 'ruler', 'channel'
+    this.selectedColor = '#00E5FF'; // Default Cyan
+    this.lineWidth = 2;
+    this.syncMTF = true; // Auto-sync across timeframes of matching symbol
+    this.isVisible = true;
+
+    // Drawings storage: Map of symbol -> Array of drawing objects
+    this.drawings = new Map();
+    this.selectedDrawingId = null;
+
+    // Active in-progress drawing state
+    this.currentDrawing = null;
+    this.dragHandle = null; // { drawing, pointIndex }
+
+    // Palette colors
+    this.palette = ['#00E5FF', '#FFD600', '#00E676', '#FF5252', '#E040FB', '#FFFFFF'];
+
+    this.loadFromStorage();
+  }
+
+  /**
+   * Set active tool
+   */
+  setTool(toolName) {
+    this.activeTool = toolName;
+    this.selectedDrawingId = null;
+    this.currentDrawing = null;
+    this.dragHandle = null;
+
+    // Update toolbar active states
+    document.querySelectorAll('.btn-draw-tool').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tool === toolName);
+    });
+
+    // Toggle pointer events on overlay canvases
+    const isDrawing = toolName !== 'cursor';
+    document.querySelectorAll('.chart-drawing-overlay').forEach((canvas) => {
+      canvas.classList.toggle('drawing-active', isDrawing);
+    });
+
+    this.renderAllCharts();
+  }
+
+  /**
+   * Set drawing color
+   */
+  setColor(color) {
+    this.selectedColor = color;
+    document.querySelectorAll('.color-swatch').forEach((swatch) => {
+      swatch.classList.toggle('active', swatch.dataset.color === color);
+    });
+
+    // If a drawing is currently selected, update its color
+    if (this.selectedDrawingId) {
+      const d = this.findDrawingById(this.selectedDrawingId);
+      if (d) {
+        d.color = color;
+        this.saveToStorage();
+        this.broadcastDrawingUpdate();
+        this.renderAllCharts();
+      }
+    }
+  }
+
+  /**
+   * Toggle Multi-Timeframe Sync
+   */
+  toggleSyncMTF() {
+    this.syncMTF = !this.syncMTF;
+    const btn = document.getElementById('btn-draw-sync');
+    if (btn) {
+      btn.classList.toggle('active', this.syncMTF);
+      btn.title = `MTF სინქრონიზაცია: ${this.syncMTF ? 'ჩართულია (ყველა ტაიმფრეიმზე)' : 'გამორთულია'}`;
+    }
+    if (window.showToast) {
+      window.showToast('ნახაზების სინქრონიზაცია', this.syncMTF ? 'MTF სინქრონიზაცია ჩაირთო ✅' : 'სინქრონიზაცია გაითიშა ❌', 'info');
+    }
+  }
+
+  /**
+   * Toggle drawings visibility
+   */
+  toggleVisibility() {
+    this.isVisible = !this.isVisible;
+    const btn = document.getElementById('btn-draw-visibility');
+    if (btn) {
+      btn.classList.toggle('active', !this.isVisible);
+    }
+    this.renderAllCharts();
+    if (window.showToast) {
+      window.showToast('ნახაზები', this.isVisible ? 'ნახაზები გამოჩნდა' : 'ნახაზები დაიმალა', 'info');
+    }
+  }
+
+  /**
+   * Clear all drawings for current symbol or all
+   */
+  clearAllDrawings() {
+    this.drawings.clear();
+    this.selectedDrawingId = null;
+    this.currentDrawing = null;
+    this.saveToStorage();
+    this.broadcastDrawingUpdate();
+    this.renderAllCharts();
+    if (window.showToast) {
+      window.showToast('ნახაზები', 'ყველა ნახაზი გასუფთავდა 🗑️', 'info');
+    }
+  }
+
+  /**
+   * Delete selected drawing
+   */
+  deleteSelected() {
+    if (!this.selectedDrawingId) return;
+
+    this.drawings.forEach((list, sym) => {
+      const idx = list.findIndex((d) => d.id === this.selectedDrawingId);
+      if (idx !== -1) {
+        list.splice(idx, 1);
+      }
+    });
+
+    this.selectedDrawingId = null;
+    this.saveToStorage();
+    this.broadcastDrawingUpdate();
+    this.renderAllCharts();
+    if (window.showToast) {
+      window.showToast('ნახაზები', 'მონიშნული ნახაზი წაიშალა', 'info');
+    }
+  }
+
+  findDrawingById(id) {
+    for (const list of this.drawings.values()) {
+      const found = list.find((d) => d.id === id);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  getDrawingsForSymbol(symbol) {
+    const sym = symbol.toUpperCase().replace('/', '');
+    if (!this.drawings.has(sym)) {
+      this.drawings.set(sym, []);
+    }
+    return this.drawings.get(sym);
+  }
+
+  /**
+   * Attach Drawing Canvas overlay to a chart instance
+   */
+  attachToChart(wrapper) {
+    const container = document.getElementById(`canvas-container-${wrapper.id}`);
+    if (!container) return;
+
+    let canvas = document.getElementById(`drawing-canvas-${wrapper.id}`);
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.id = `drawing-canvas-${wrapper.id}`;
+      canvas.className = 'chart-drawing-overlay';
+      container.appendChild(canvas);
+    }
+
+    // Set pixel size based on container rect
+    const resizeCanvas = () => {
+      const rect = container.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      this.renderChartDrawings(wrapper);
+    };
+
+    // Initial size
+    setTimeout(resizeCanvas, 50);
+
+    // Subscribe to chart zoom / scroll
+    wrapper.chart.timeScale().subscribeVisibleTimeRangeChange(() => {
+      requestAnimationFrame(() => this.renderChartDrawings(wrapper));
+    });
+    wrapper.chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+      requestAnimationFrame(() => this.renderChartDrawings(wrapper));
+    });
+
+    // Pointer events on canvas
+    canvas.addEventListener('mousedown', (e) => this.onPointerDown(wrapper, e));
+    window.addEventListener('mousemove', (e) => {
+      if (this.currentDrawing || this.dragHandle) {
+        this.onPointerMove(wrapper, e);
+      }
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (this.currentDrawing || this.dragHandle) {
+        this.onPointerUp(wrapper, e);
+      }
+    });
+
+    // Window resize observer
+    const ro = new ResizeObserver(() => {
+      resizeCanvas();
+    });
+    ro.observe(container);
+  }
+
+  /**
+   * Convert Pointer Event coordinates to Chart Time & Price
+   */
+  getEventTimeAndPrice(wrapper, e) {
+    const canvas = document.getElementById(`drawing-canvas-${wrapper.id}`);
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    if (x < 0 || x > rect.width || y < 0 || y > rect.height) return null;
+
+    const time = wrapper.chart.timeScale().coordinateToTime(x);
+    const price = wrapper.mainSeries.coordinateToPrice(y);
+
+    return { x, y, time, price };
+  }
+
+  /**
+   * Pointer Down Event
+   */
+  onPointerDown(wrapper, e) {
+    if (!this.isVisible) return;
+    const coord = this.getEventTimeAndPrice(wrapper, e);
+    if (!coord || coord.price === null) return;
+
+    const sym = wrapper.config.symbol.toUpperCase().replace('/', '');
+    const list = this.getDrawingsForSymbol(sym);
+
+    // 1. Check if clicking on an existing drawing handle to drag
+    const handleHit = this.hitTestHandles(wrapper, coord.x, coord.y);
+    if (handleHit) {
+      this.dragHandle = handleHit;
+      this.selectedDrawingId = handleHit.drawing.id;
+      this.renderAllCharts();
+      return;
+    }
+
+    // 2. Check if selecting an existing drawing
+    const drawingHit = this.hitTestDrawings(wrapper, coord.x, coord.y);
+    if (drawingHit) {
+      this.selectedDrawingId = drawingHit.id;
+      this.dragHandle = { drawing: drawingHit, pointIndex: 0, isTranslating: true, startCoord: coord };
+      this.renderAllCharts();
+      return;
+    }
+
+    // 3. If in cursor mode, clicking empty space deselects
+    if (this.activeTool === 'cursor') {
+      this.selectedDrawingId = null;
+      this.renderAllCharts();
+      return;
+    }
+
+    // 4. Create new drawing
+    const newId = `draw_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
+
+    // Time fallback if coordinateToTime returns null (e.g. right whitespace)
+    const validTime = coord.time || (wrapper.candles[wrapper.candles.length - 1]?.time || Math.floor(Date.now() / 1000));
+
+    if (this.activeTool === 'horizontal') {
+      // 1-point instant placement
+      const hDrawing = {
+        id: newId,
+        type: 'horizontal',
+        symbol: sym,
+        color: this.selectedColor,
+        lineWidth: this.lineWidth,
+        points: [{ time: validTime, price: coord.price }]
+      };
+      list.push(hDrawing);
+      this.selectedDrawingId = newId;
+      this.saveToStorage();
+      this.broadcastDrawingUpdate();
+      this.renderAllCharts();
+      this.setTool('cursor'); // Reset to cursor after placing horizontal line
+      return;
+    }
+
+    // 2-point drawings (trendline, fibonacci, rectangle, ruler, channel)
+    this.currentDrawing = {
+      id: newId,
+      type: this.activeTool,
+      symbol: sym,
+      color: this.selectedColor,
+      lineWidth: this.lineWidth,
+      points: [
+        { time: validTime, price: coord.price },
+        { time: validTime, price: coord.price }
+      ],
+      channelWidthPrice: 0
+    };
+
+    list.push(this.currentDrawing);
+    this.selectedDrawingId = newId;
+    this.renderAllCharts();
+  }
+
+  /**
+   * Pointer Move Event
+   */
+  onPointerMove(wrapper, e) {
+    if (!this.currentDrawing && !this.dragHandle) return;
+    const coord = this.getEventTimeAndPrice(wrapper, e);
+    if (!coord || coord.price === null) return;
+
+    const validTime = coord.time || (wrapper.candles[wrapper.candles.length - 1]?.time || Math.floor(Date.now() / 1000));
+
+    if (this.currentDrawing) {
+      // Update endpoint of currently forming drawing
+      this.currentDrawing.points[1] = { time: validTime, price: coord.price };
+      this.renderAllCharts();
+    } else if (this.dragHandle) {
+      // Dragging an existing point
+      const { drawing, pointIndex, isTranslating, startCoord } = this.dragHandle;
+      if (isTranslating) {
+        const deltaPrice = coord.price - startCoord.price;
+        drawing.points.forEach((pt) => {
+          pt.price += deltaPrice;
+        });
+        this.dragHandle.startCoord = coord;
+      } else {
+        drawing.points[pointIndex] = { time: validTime, price: coord.price };
+      }
+      this.renderAllCharts();
+    }
+  }
+
+  /**
+   * Pointer Up Event
+   */
+  onPointerUp(wrapper, e) {
+    if (this.currentDrawing) {
+      this.saveToStorage();
+      this.broadcastDrawingUpdate();
+      this.currentDrawing = null;
+      // Switch back to cursor mode for instant ease of use
+      this.setTool('cursor');
+    }
+
+    if (this.dragHandle) {
+      this.dragHandle = null;
+      this.saveToStorage();
+      this.broadcastDrawingUpdate();
+    }
+
+    this.renderAllCharts();
+  }
+
+  /**
+   * Render all drawings on a specific chart instance
+   */
+  renderChartDrawings(wrapper) {
+    const canvas = document.getElementById(`drawing-canvas-${wrapper.id}`);
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const rect = canvas.getBoundingClientRect();
+
+    ctx.clearRect(0, 0, rect.width, rect.height);
+    if (!this.isVisible) return;
+
+    const sym = wrapper.config.symbol.toUpperCase().replace('/', '');
+    const list = this.getDrawingsForSymbol(sym);
+    if (!list || list.length === 0) return;
+
+    list.forEach((drawing) => {
+      this.drawShape(ctx, wrapper, drawing, drawing.id === this.selectedDrawingId);
+    });
+  }
+
+  /**
+   * Draw individual shape
+   */
+  drawShape(ctx, wrapper, d, isSelected) {
+    const timeScale = wrapper.chart.timeScale();
+    const series = wrapper.mainSeries;
+
+    // Convert canonical time/price to canvas pixels
+    const p1 = d.points[0];
+    const x1 = timeScale.timeToCoordinate(p1.time);
+    const y1 = series.priceToCoordinate(p1.price);
+
+    ctx.save();
+    ctx.strokeStyle = d.color || '#00E5FF';
+    ctx.fillStyle = d.color || '#00E5FF';
+    ctx.lineWidth = d.lineWidth || 2;
+
+    switch (d.type) {
+      case 'horizontal': {
+        if (y1 !== null) {
+          ctx.beginPath();
+          ctx.setLineDash([4, 4]);
+          ctx.moveTo(0, y1);
+          ctx.lineTo(ctx.canvas.width, y1);
+          ctx.stroke();
+
+          // Price label tag
+          const priceText = `$${d.points[0].price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+          ctx.font = 'bold 10px monospace';
+          const textWidth = ctx.measureText(priceText).width;
+          ctx.fillStyle = d.color;
+          ctx.fillRect(ctx.canvas.width - textWidth - 12, y1 - 9, textWidth + 8, 18);
+          ctx.fillStyle = '#000000';
+          ctx.fillText(priceText, ctx.canvas.width - textWidth - 8, y1 + 3);
+        }
+        break;
+      }
+
+      case 'trendline': {
+        const p2 = d.points[1];
+        const x2 = timeScale.timeToCoordinate(p2.time);
+        const y2 = series.priceToCoordinate(p2.price);
+
+        if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+
+          if (isSelected) {
+            this.drawHandle(ctx, x1, y1);
+            this.drawHandle(ctx, x2, y2);
+          }
+        }
+        break;
+      }
+
+      case 'rectangle': {
+        const p2 = d.points[1];
+        const x2 = timeScale.timeToCoordinate(p2.time);
+        const y2 = series.priceToCoordinate(p2.price);
+
+        if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+          const rx = Math.min(x1, x2);
+          const ry = Math.min(y1, y2);
+          const rw = Math.abs(x2 - x1);
+          const rh = Math.abs(y2 - y1);
+
+          // Transparent background fill
+          ctx.fillStyle = this.hexToRgba(d.color, 0.15);
+          ctx.fillRect(rx, ry, rw, rh);
+
+          // Border
+          ctx.strokeRect(rx, ry, rw, rh);
+
+          if (isSelected) {
+            this.drawHandle(ctx, x1, y1);
+            this.drawHandle(ctx, x2, y2);
+            this.drawHandle(ctx, x1, y2);
+            this.drawHandle(ctx, x2, y1);
+          }
+        }
+        break;
+      }
+
+      case 'fibonacci': {
+        const p2 = d.points[1];
+        const x2 = timeScale.timeToCoordinate(p2.time);
+        const y2 = series.priceToCoordinate(p2.price);
+
+        if (y1 !== null && y2 !== null) {
+          const levels = [
+            { ratio: 0.0, color: 'rgba(120, 123, 134, 0.5)' },
+            { ratio: 0.236, color: 'rgba(242, 54, 69, 0.5)' },
+            { ratio: 0.382, color: 'rgba(255, 152, 0, 0.5)' },
+            { ratio: 0.5, color: 'rgba(76, 175, 80, 0.6)' },
+            { ratio: 0.618, color: 'rgba(0, 229, 255, 0.7)' }, // Golden pocket
+            { ratio: 0.786, color: 'rgba(156, 39, 176, 0.5)' },
+            { ratio: 1.0, color: 'rgba(120, 123, 134, 0.5)' }
+          ];
+
+          const startX = Math.min(x1 || 0, x2 || ctx.canvas.width);
+          const endX = Math.max(x1 || 0, x2 || ctx.canvas.width) + 150;
+          const priceDiff = p2.price - p1.price;
+
+          levels.forEach((lvl) => {
+            const lvlPrice = p1.price + priceDiff * lvl.ratio;
+            const lvlY = series.priceToCoordinate(lvlPrice);
+            if (lvlY !== null) {
+              ctx.beginPath();
+              ctx.strokeStyle = lvl.color;
+              ctx.lineWidth = 1;
+              ctx.moveTo(startX, lvlY);
+              ctx.lineTo(endX, lvlY);
+              ctx.stroke();
+
+              // Ratio tag
+              ctx.font = '10px monospace';
+              ctx.fillStyle = lvl.color;
+              ctx.fillText(`${lvl.ratio} ($${lvlPrice.toFixed(2)})`, endX - 110, lvlY - 3);
+            }
+          });
+
+          // Connect diagonal
+          if (x1 !== null && x2 !== null) {
+            ctx.setLineDash([3, 3]);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+
+          if (isSelected && x1 !== null && x2 !== null) {
+            this.drawHandle(ctx, x1, y1);
+            this.drawHandle(ctx, x2, y2);
+          }
+        }
+        break;
+      }
+
+      case 'ruler': {
+        const p2 = d.points[1];
+        const x2 = timeScale.timeToCoordinate(p2.time);
+        const y2 = series.priceToCoordinate(p2.price);
+
+        if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+          const deltaPrice = p2.price - p1.price;
+          const pctChange = ((deltaPrice / p1.price) * 100).toFixed(2);
+          const isUp = deltaPrice >= 0;
+          const fillColor = isUp ? 'rgba(8, 153, 129, 0.2)' : 'rgba(242, 54, 69, 0.2)';
+          const strokeColor = isUp ? '#089981' : '#f23645';
+
+          // Box
+          ctx.fillStyle = fillColor;
+          ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+          ctx.strokeStyle = strokeColor;
+          ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+
+          // Diagonal
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+
+          // Info badge in center
+          const midX = (x1 + x2) / 2;
+          const midY = (y1 + y2) / 2;
+          const text = `${isUp ? '+' : ''}${pctChange}% ($${deltaPrice.toFixed(2)})`;
+
+          ctx.font = 'bold 11px sans-serif';
+          const tW = ctx.measureText(text).width;
+          ctx.fillStyle = strokeColor;
+          ctx.fillRect(midX - (tW / 2) - 6, midY - 11, tW + 12, 20);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(text, midX - (tW / 2), midY + 3);
+        }
+        break;
+      }
+
+      case 'channel': {
+        const p2 = d.points[1];
+        const x2 = timeScale.timeToCoordinate(p2.time);
+        const y2 = series.priceToCoordinate(p2.price);
+
+        if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+
+          // Parallel line shifted by default offset
+          const offsetY = -40;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1 + offsetY);
+          ctx.lineTo(x2, y2 + offsetY);
+          ctx.stroke();
+
+          // Shaded band
+          ctx.fillStyle = this.hexToRgba(d.color, 0.1);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.lineTo(x2, y2 + offsetY);
+          ctx.lineTo(x1, y1 + offsetY);
+          ctx.closePath();
+          ctx.fill();
+
+          if (isSelected) {
+            this.drawHandle(ctx, x1, y1);
+            this.drawHandle(ctx, x2, y2);
+          }
+        }
+        break;
+      }
+    }
+
+    ctx.restore();
+  }
+
+  drawHandle(ctx, x, y) {
+    ctx.save();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  hitTestHandles(wrapper, mx, my) {
+    const sym = wrapper.config.symbol.toUpperCase().replace('/', '');
+    const list = this.getDrawingsForSymbol(sym);
+    const timeScale = wrapper.chart.timeScale();
+    const series = wrapper.mainSeries;
+
+    for (const d of list) {
+      if (d.id !== this.selectedDrawingId) continue;
+      for (let i = 0; i < d.points.length; i++) {
+        const pt = d.points[i];
+        const x = timeScale.timeToCoordinate(pt.time);
+        const y = series.priceToCoordinate(pt.price);
+        if (x !== null && y !== null) {
+          const dist = Math.hypot(mx - x, my - y);
+          if (dist <= 8) {
+            return { drawing: d, pointIndex: i };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  hitTestDrawings(wrapper, mx, my) {
+    const sym = wrapper.config.symbol.toUpperCase().replace('/', '');
+    const list = this.getDrawingsForSymbol(sym);
+    const timeScale = wrapper.chart.timeScale();
+    const series = wrapper.mainSeries;
+
+    for (let i = list.length - 1; i >= 0; i--) {
+      const d = list[i];
+      if (d.type === 'horizontal') {
+        const y = series.priceToCoordinate(d.points[0].price);
+        if (y !== null && Math.abs(my - y) <= 8) return d;
+      } else if (d.points.length >= 2) {
+        const x1 = timeScale.timeToCoordinate(d.points[0].time);
+        const y1 = series.priceToCoordinate(d.points[0].price);
+        const x2 = timeScale.timeToCoordinate(d.points[1].time);
+        const y2 = series.priceToCoordinate(d.points[1].price);
+
+        if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+          // Distance to segment
+          const dist = this.distToSegment({ x: mx, y: my }, { x: x1, y: y1 }, { x: x2, y: y2 });
+          if (dist <= 8) return d;
+        }
+      }
+    }
+    return null;
+  }
+
+  distToSegment(p, v, w) {
+    const l2 = (w.x - v.x) ** 2 + (w.y - v.y) ** 2;
+    if (l2 === 0) return Math.hypot(p.x - v.x, p.y - v.y);
+    let t = ((p.x - v.x) * (w.x - v.x) + (p.y - v.y) * (w.y - v.y)) / l2;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(p.x - (v.x + t * (w.x - v.x)), p.y - (v.y + t * (w.y - v.y)));
+  }
+
+  hexToRgba(hex, alpha = 1) {
+    let c = hex.replace('#', '');
+    if (c.length === 3) c = c.split('').map((x) => x + x).join('');
+    const num = parseInt(c, 16);
+    return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${alpha})`;
+  }
+
+  renderAllCharts() {
+    if (!window.chartManager) return;
+    window.chartManager.charts.forEach((wrapper) => {
+      this.renderChartDrawings(wrapper);
+    });
+  }
+
+  saveToStorage() {
+    try {
+      const data = {};
+      this.drawings.forEach((v, k) => {
+        data[k] = v;
+      });
+      localStorage.setItem('16x16_drawings_v1', JSON.stringify(data));
+    } catch (e) {}
+  }
+
+  loadFromStorage() {
+    try {
+      const raw = localStorage.getItem('16x16_drawings_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        Object.entries(parsed).forEach(([sym, list]) => {
+          this.drawings.set(sym, list);
+        });
+      }
+    } catch (e) {}
+  }
+
+  broadcastDrawingUpdate() {
+    if (window.dualScreenManager) {
+      window.dualScreenManager.broadcast({
+        type: 'DRAWINGS_UPDATED',
+        drawingsData: Object.fromEntries(this.drawings)
+      });
+    }
+  }
+
+  applyRemoteDrawings(drawingsData) {
+    if (!drawingsData) return;
+    Object.entries(drawingsData).forEach(([sym, list]) => {
+      this.drawings.set(sym, list);
+    });
+    this.saveToStorage();
+    this.renderAllCharts();
+  }
+}
+
+window.drawingEngine = new DrawingEngine();

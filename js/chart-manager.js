@@ -426,6 +426,11 @@ class ChartManager {
       }
     });
 
+    // Attach Drawing Engine overlay canvas
+    if (window.drawingEngine) {
+      window.drawingEngine.attachToChart(wrapper);
+    }
+
     return wrapper;
   }
 
@@ -801,6 +806,11 @@ class ChartManager {
     // Update Header Price Ticker
     const lastCandle = candles[candles.length - 1];
     this.updateHeaderTicker(wrapper.id, lastCandle);
+
+    // Render synced drawings
+    if (window.drawingEngine) {
+      window.drawingEngine.renderChartDrawings(wrapper);
+    }
   }
 
   handleLiveCandle(wrapper, liveCandle) {
@@ -1209,6 +1219,9 @@ class ChartManager {
           }
         }
       });
+      if (window.drawingEngine) {
+        window.drawingEngine.renderAllCharts();
+      }
     });
   }
 
