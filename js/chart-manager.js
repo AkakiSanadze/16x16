@@ -1,0 +1,819 @@
+/**
+ * Chart Manager: Orchestrates up to 16 Lightweight Charts instances.
+ * Handles Canvas rendering, dynamic indicator series, multi-timeframe feeds,
+ * Crosshair synchronization, solo zoom, and responsive resizing.
+ */
+class ChartManager {
+  constructor() {
+    this.charts = new Map(); // id -> chart instance wrapper
+    this.activeLayout = '4x4'; // '1x1', '2x2', '3x3', '4x4'
+    this.soloChartId = null; // id of maximized chart if in solo mode
+    this.crosshairSync = true;
+    this.isSyncingCrosshair = false;
+    this.currentTheme = 'dark';
+    this.container = document.getElementById('charts-grid');
+    this.resizeObserver = null;
+    this.activeChartId = 0; // Currently focused chart
+    this.hideAllIndicators = false;
+  }
+
+  /**
+   * Theme color palettes
+   */
+  getThemeColors(themeName = this.currentTheme) {
+    if (themeName === 'oled') {
+      return {
+        bg: '#000000',
+        cardBg: '#05070a',
+        border: '#161b22',
+        text: '#c9d1d9',
+        grid: '#0d1117',
+        crosshair: '#58a6ff',
+        upColor: '#089981',
+        downColor: '#f23645'
+      };
+    } else if (themeName === 'light') {
+      return {
+        bg: '#ffffff',
+        cardBg: '#f6f8fa',
+        border: '#d0d7de',
+        text: '#24292f',
+        grid: '#eaeef2',
+        crosshair: '#0969da',
+        upColor: '#089981',
+        downColor: '#f23645'
+      };
+    }
+    // Default TradingView dark slate
+    return {
+      bg: '#0b0e14',
+      cardBg: '#11151c',
+      border: '#1f2633',
+      text: '#9ba3af',
+      grid: '#151b26',
+      crosshair: '#00E5FF',
+      upColor: '#089981',
+      downColor: '#f23645'
+    };
+  }
+
+  /**
+   * Initialize layout with given chart configurations
+   */
+  async initLayout(workspaceConfig) {
+    this.activeLayout = workspaceConfig.layout || '4x4';
+    this.crosshairSync = workspaceConfig.crosshairSync ?? true;
+
+    // Clear previous charts
+    this.destroyAll();
+
+    // Create 16 chart slots in the DOM
+    this.container.className = `grid-layout layout-${this.activeLayout}`;
+    this.container.innerHTML = '';
+
+    const chartsData = workspaceConfig.charts || [];
+
+    for (let i = 0; i < 16; i++) {
+      const config = chartsData[i] || {
+        id: i,
+        symbol: 'BTCUSDT',
+        exchange: 'binance',
+        marketType: 'spot',
+        interval: '15m',
+        chartType: 'candlestick',
+        indicators: [
+          { id: 'bb', enabled: true },
+          { id: 'rsi', enabled: true },
+          { id: 'macd', enabled: true },
+          { id: 'volume', enabled: true }
+        ],
+        drawings: []
+      };
+
+      const cell = this.createChartCellDOM(i, config);
+      this.container.appendChild(cell);
+
+      // Create Chart Wrapper
+      const chartWrapper = await this.setupChartInstance(cell, config);
+      this.charts.set(i, chartWrapper);
+    }
+
+    this.setupResizeObserver();
+    this.updateVisibilityByLayout();
+  }
+
+  createChartCellDOM(id, config) {
+    const cell = document.createElement('div');
+    cell.className = 'chart-cell';
+    cell.id = `chart-cell-${id}`;
+    cell.dataset.chartId = id;
+
+    cell.innerHTML = `
+      <div class="chart-header">
+        <div class="header-left">
+          <button class="btn-symbol" title="შეცვალეთ წყვილი" onclick="window.app.openSymbolSearch(${id})">
+            <span class="symbol-text">${config.symbol}</span>
+            <span class="badge exchange-badge">${config.exchange.toUpperCase()}</span>
+          </button>
+          
+          <div class="dropdown interval-dropdown">
+            <button class="btn-interval" id="interval-btn-${id}">
+              <span>${config.interval}</span>
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="dropdown-menu interval-menu" id="interval-menu-${id}">
+              <div class="interval-section-title">წამები & წუთები</div>
+              <div class="interval-grid">
+                <button onclick="window.chartManager.changeChartInterval(${id}, '1s')">1s</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '1m')">1m</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '3m')">3m</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '5m')">5m</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '15m')">15m</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '30m')">30m</button>
+              </div>
+              <div class="interval-section-title">საათები & დღეები</div>
+              <div class="interval-grid">
+                <button onclick="window.chartManager.changeChartInterval(${id}, '1h')">1h</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '2h')">2h</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '4h')">4h</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '6h')">6h</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '8h')">8h</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '12h')">12h</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '1d')">1D</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '3d')">3D</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '1w')">1W</button>
+                <button onclick="window.chartManager.changeChartInterval(${id}, '1M')">1M</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="price-ticker" id="ticker-${id}">
+            <span class="price-val">--</span>
+            <span class="change-val">--</span>
+          </div>
+        </div>
+
+        <div class="header-right">
+          <button class="btn-icon" title="ინდიკატორები" onclick="window.app.openIndicatorModal(${id})">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+          </button>
+          <button class="btn-icon" title="ჰორიზონტალური S/R ხაზი" onclick="window.chartManager.addSupportLineAtCurrentPrice(${id})">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="2" y1="12" x2="22" y2="12"/></svg>
+          </button>
+          <button class="btn-icon" title="ფასის ალერტის დამატება" onclick="window.chartManager.promptAddAlert(${id})">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+          </button>
+          <button class="btn-icon btn-maximize" title="სრულ ეკრანზე გაშლა / Solo view" onclick="window.chartManager.toggleSoloView(${id})">
+            <svg class="icon-max" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+            <svg class="icon-restore" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="chart-canvas-container" id="canvas-container-${id}">
+        <div class="chart-loader" id="loader-${id}">
+          <div class="spinner"></div>
+        </div>
+      </div>
+    `;
+
+    // Dropdown toggle handler
+    const btnInterval = cell.querySelector(`#interval-btn-${id}`);
+    const menuInterval = cell.querySelector(`#interval-menu-${id}`);
+    btnInterval.addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.querySelectorAll('.interval-menu').forEach((m) => {
+        if (m !== menuInterval) m.classList.remove('open');
+      });
+      menuInterval.classList.toggle('open');
+    });
+
+    cell.addEventListener('click', () => {
+      this.setActiveChart(id);
+    });
+
+    return cell;
+  }
+
+  setActiveChart(id) {
+    this.activeChartId = id;
+    document.querySelectorAll('.chart-cell').forEach((c) => c.classList.remove('active-focused'));
+    const cell = document.getElementById(`chart-cell-${id}`);
+    if (cell) cell.classList.add('active-focused');
+  }
+
+  /**
+   * Instantiate Lightweight Charts canvas and indicator series
+   */
+  async setupChartInstance(cellDOM, config) {
+    const id = config.id;
+    const canvasContainer = cellDOM.querySelector(`#canvas-container-${id}`);
+    const colors = this.getThemeColors();
+
+    const chartOptions = {
+      layout: {
+        background: { type: 'solid', color: colors.bg },
+        textColor: colors.text,
+        fontSize: 11,
+        fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+      },
+      grid: {
+        vertLines: { color: colors.grid, style: 1 },
+        horzLines: { color: colors.grid, style: 1 }
+      },
+      crosshair: {
+        mode: 1, // Magnet
+        vertLine: {
+          color: colors.crosshair,
+          width: 1,
+          style: 3,
+          labelBackgroundColor: colors.cardBg
+        },
+        horzLine: {
+          color: colors.crosshair,
+          width: 1,
+          style: 3,
+          labelBackgroundColor: colors.cardBg
+        }
+      },
+      rightPriceScale: {
+        borderColor: colors.border,
+        scaleMargins: {
+          top: 0.08,
+          bottom: 0.22
+        }
+      },
+      timeScale: {
+        borderColor: colors.border,
+        timeVisible: true,
+        secondsVisible: config.interval === '1s'
+      },
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
+      handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true }
+    };
+
+    const chart = LightweightCharts.createChart(canvasContainer, chartOptions);
+
+    // 1. Candlestick series
+    let mainSeries;
+    if (config.chartType === 'line') {
+      mainSeries = chart.addLineSeries({
+        color: '#2962FF',
+        lineWidth: 2
+      });
+    } else if (config.chartType === 'area') {
+      mainSeries = chart.addAreaSeries({
+        topColor: 'rgba(41, 98, 255, 0.4)',
+        bottomColor: 'rgba(41, 98, 255, 0.0)',
+        lineColor: '#2962FF',
+        lineWidth: 2
+      });
+    } else {
+      mainSeries = chart.addCandlestickSeries({
+        upColor: colors.upColor,
+        downColor: colors.downColor,
+        borderUpColor: colors.upColor,
+        borderDownColor: colors.downColor,
+        wickUpColor: colors.upColor,
+        wickDownColor: colors.downColor
+      });
+    }
+
+    // 2. Volume series
+    const volumeSeries = chart.addHistogramSeries({
+      priceFormat: { type: 'volume' },
+      priceScaleId: '', // Overlay on separate margin
+      scaleMargins: {
+        top: 0.85,
+        bottom: 0.0
+      }
+    });
+
+    // 3. Bollinger Bands series
+    const bbUpper = chart.addLineSeries({
+      color: 'rgba(41, 98, 255, 0.8)',
+      lineWidth: 1,
+      lineStyle: 0,
+      priceLineVisible: false
+    });
+    const bbMiddle = chart.addLineSeries({
+      color: 'rgba(255, 145, 0, 0.8)',
+      lineWidth: 1,
+      lineStyle: 2,
+      priceLineVisible: false
+    });
+    const bbLower = chart.addLineSeries({
+      color: 'rgba(41, 98, 255, 0.8)',
+      lineWidth: 1,
+      lineStyle: 0,
+      priceLineVisible: false
+    });
+
+    // 4. RSI sub-pane series
+    const rsiSeries = chart.addLineSeries({
+      color: '#E040FB',
+      lineWidth: 1.5,
+      priceScaleId: 'rsi_scale',
+      priceLineVisible: false
+    });
+    chart.priceScale('rsi_scale').applyOptions({
+      scaleMargins: { top: 0.75, bottom: 0.02 },
+      borderColor: colors.border
+    });
+
+    // 5. MACD series (MACD line, Signal line, Histogram)
+    const macdLineSeries = chart.addLineSeries({
+      color: '#00E5FF',
+      lineWidth: 1.5,
+      priceScaleId: 'macd_scale',
+      priceLineVisible: false
+    });
+    const macdSignalSeries = chart.addLineSeries({
+      color: '#FF5252',
+      lineWidth: 1.5,
+      priceScaleId: 'macd_scale',
+      priceLineVisible: false
+    });
+    const macdHistSeries = chart.addHistogramSeries({
+      priceScaleId: 'macd_scale',
+      priceLineVisible: false
+    });
+    chart.priceScale('macd_scale').applyOptions({
+      scaleMargins: { top: 0.65, bottom: 0.12 },
+      borderColor: colors.border
+    });
+
+    const wrapper = {
+      id,
+      config,
+      chart,
+      mainSeries,
+      volumeSeries,
+      bbSeries: { upper: bbUpper, middle: bbMiddle, lower: bbLower },
+      rsiSeries,
+      macdSeries: { line: macdLineSeries, signal: macdSignalSeries, hist: macdHistSeries },
+      customPineSeries: [],
+      horizontalLines: [],
+      candles: [],
+      unsubscribeWs: null
+    };
+
+    // Crosshair synchronization
+    chart.subscribeCrosshairMove((param) => {
+      if (!this.crosshairSync || this.isSyncingCrosshair || !param.time) return;
+
+      this.isSyncingCrosshair = true;
+      this.charts.forEach((otherWrapper, otherId) => {
+        if (otherId !== id && otherWrapper.chart) {
+          try {
+            // Find closest candle time on other chart
+            otherWrapper.chart.setCrosshairPosition(0, param.time, otherWrapper.mainSeries);
+          } catch (e) {}
+        }
+      });
+      this.isSyncingCrosshair = false;
+    });
+
+    // Load initial data and subscribe
+    await this.loadChartData(wrapper);
+
+    return wrapper;
+  }
+
+  /**
+   * Load Historical Klines and connect WebSocket
+   */
+  async loadChartData(wrapper) {
+    const { id, config } = wrapper;
+    const loader = document.getElementById(`loader-${id}`);
+    if (loader) loader.style.display = 'flex';
+
+    if (wrapper.unsubscribeWs) {
+      wrapper.unsubscribeWs();
+      wrapper.unsubscribeWs = null;
+    }
+
+    try {
+      const klines = await window.dataFeedManager.fetchHistoricalKlines(
+        config.exchange,
+        config.marketType,
+        config.symbol,
+        config.interval,
+        500
+      );
+
+      wrapper.candles = klines;
+      this.applyDataToChart(wrapper, klines);
+
+      // Subscribe to real-time tick updates
+      wrapper.unsubscribeWs = window.dataFeedManager.subscribeKlines(
+        config.exchange,
+        config.marketType,
+        config.symbol,
+        config.interval,
+        (liveCandle) => {
+          this.handleLiveCandle(wrapper, liveCandle);
+        }
+      );
+    } catch (e) {
+      console.warn(`[ChartManager] Error loading chart ${id}:`, e);
+    } finally {
+      if (loader) loader.style.display = 'none';
+    }
+  }
+
+  /**
+   * Apply calculated indicator series to the chart
+   */
+  applyDataToChart(wrapper, candles) {
+    if (!candles || candles.length === 0) return;
+
+    const displayCandles = wrapper.config.chartType === 'heikinashi'
+      ? IndicatorsEngine.convertToHeikinAshi(candles)
+      : candles;
+
+    wrapper.mainSeries.setData(displayCandles);
+
+    // Volume series
+    const volData = candles.map((c) => ({
+      time: c.time,
+      value: c.volume,
+      color: c.close >= c.open ? 'rgba(8, 153, 129, 0.4)' : 'rgba(242, 54, 69, 0.4)'
+    }));
+    wrapper.volumeSeries.setData(volData);
+
+    // Indicators calculations
+    if (!this.hideAllIndicators) {
+      // 1. Bollinger Bands
+      const hasBB = wrapper.config.indicators.some((ind) => ind.id === 'bb' && ind.enabled);
+      if (hasBB) {
+        const bb = IndicatorsEngine.calculateBollingerBands(candles, 20, 2.0);
+        wrapper.bbSeries.upper.setData(bb.upper);
+        wrapper.bbSeries.middle.setData(bb.middle);
+        wrapper.bbSeries.lower.setData(bb.lower);
+      } else {
+        wrapper.bbSeries.upper.setData([]);
+        wrapper.bbSeries.middle.setData([]);
+        wrapper.bbSeries.lower.setData([]);
+      }
+
+      // 2. RSI
+      const hasRSI = wrapper.config.indicators.some((ind) => ind.id === 'rsi' && ind.enabled);
+      if (hasRSI) {
+        const rsi = IndicatorsEngine.calculateRSI(candles, 14);
+        wrapper.rsiSeries.setData(rsi);
+      } else {
+        wrapper.rsiSeries.setData([]);
+      }
+
+      // 3. MACD
+      const hasMACD = wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled);
+      if (hasMACD) {
+        const macd = IndicatorsEngine.calculateMACD(candles, 12, 26, 9);
+        wrapper.macdSeries.line.setData(macd.macd);
+        wrapper.macdSeries.signal.setData(macd.signal);
+        wrapper.macdSeries.hist.setData(macd.hist);
+      } else {
+        wrapper.macdSeries.line.setData([]);
+        wrapper.macdSeries.signal.setData([]);
+        wrapper.macdSeries.hist.setData([]);
+      }
+
+      // 4. Custom Pine Script Indicators
+      this.reapplyCustomPineScripts(wrapper);
+    } else {
+      // Clear indicators in Clean Mode
+      wrapper.bbSeries.upper.setData([]);
+      wrapper.bbSeries.middle.setData([]);
+      wrapper.bbSeries.lower.setData([]);
+      wrapper.rsiSeries.setData([]);
+      wrapper.macdSeries.line.setData([]);
+      wrapper.macdSeries.signal.setData([]);
+      wrapper.macdSeries.hist.setData([]);
+    }
+
+    // Update Header Price Ticker
+    const lastCandle = candles[candles.length - 1];
+    this.updateHeaderTicker(wrapper.id, lastCandle);
+  }
+
+  handleLiveCandle(wrapper, liveCandle) {
+    if (!wrapper.candles || wrapper.candles.length === 0) {
+      wrapper.candles = [liveCandle];
+    } else {
+      const last = wrapper.candles[wrapper.candles.length - 1];
+      if (last.time === liveCandle.time) {
+        // Update existing live bar
+        wrapper.candles[wrapper.candles.length - 1] = liveCandle;
+      } else if (liveCandle.time > last.time) {
+        // Append new bar
+        wrapper.candles.push(liveCandle);
+        if (wrapper.candles.length > 1000) wrapper.candles.shift();
+      }
+    }
+
+    // Update main series
+    wrapper.mainSeries.update(liveCandle);
+
+    // Update volume
+    wrapper.volumeSeries.update({
+      time: liveCandle.time,
+      value: liveCandle.volume,
+      color: liveCandle.close >= liveCandle.open ? 'rgba(8, 153, 129, 0.4)' : 'rgba(242, 54, 69, 0.4)'
+    });
+
+    // Check alerts
+    window.alertsManager.checkPrice(wrapper.config.symbol, liveCandle.close);
+
+    // Update header ticker
+    this.updateHeaderTicker(wrapper.id, liveCandle);
+  }
+
+  updateHeaderTicker(id, candle) {
+    const tickerEl = document.getElementById(`ticker-${id}`);
+    if (!tickerEl || !candle) return;
+
+    const priceEl = tickerEl.querySelector('.price-val');
+    const changeEl = tickerEl.querySelector('.change-val');
+
+    const formattedPrice = candle.close >= 1
+      ? candle.close.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+      : candle.close.toFixed(6);
+
+    const changePct = ((candle.close - candle.open) / candle.open) * 100;
+    const isUp = candle.close >= candle.open;
+
+    priceEl.textContent = `$${formattedPrice}`;
+    priceEl.className = `price-val ${isUp ? 'up' : 'down'}`;
+
+    changeEl.textContent = `${isUp ? '+' : ''}${changePct.toFixed(2)}%`;
+    changeEl.className = `change-val ${isUp ? 'up' : 'down'}`;
+  }
+
+  /**
+   * Add a custom Pine Script indicator to chart
+   */
+  addCustomPineIndicator(chartId, compiledScript) {
+    const wrapper = this.charts.get(chartId);
+    if (!wrapper || !wrapper.candles) return;
+
+    const execResult = window.pineEngine.execute(compiledScript, wrapper.candles);
+    if (!execResult) return;
+
+    // Create line series for each plot
+    execResult.plots.forEach((p) => {
+      const line = wrapper.chart.addLineSeries({
+        color: p.color || '#2962FF',
+        lineWidth: p.linewidth || 2,
+        title: p.title
+      });
+      line.setData(p.data);
+      wrapper.customPineSeries.push({ series: line, title: p.title, compiledScript });
+    });
+
+    // Apply markers
+    if (execResult.markers.length > 0) {
+      wrapper.mainSeries.setMarkers(execResult.markers);
+    }
+  }
+
+  reapplyCustomPineScripts(wrapper) {
+    if (!wrapper.customPineSeries) return;
+    wrapper.customPineSeries.forEach((item) => {
+      if (item.compiledScript) {
+        const exec = window.pineEngine.execute(item.compiledScript, wrapper.candles);
+        if (exec && exec.plots && exec.plots[0]) {
+          item.series.setData(exec.plots[0].data);
+        }
+      }
+    });
+  }
+
+  /**
+   * Layout Grid Switching (1x1, 2x2, 3x3, 4x4)
+   */
+  setLayout(layoutKey) {
+    this.activeLayout = layoutKey;
+    this.soloChartId = null;
+    this.container.className = `grid-layout layout-${layoutKey}`;
+    this.updateVisibilityByLayout();
+    this.reflowAllCharts();
+  }
+
+  updateVisibilityByLayout() {
+    const limits = {
+      '1x1': 1,
+      '2x2': 4,
+      '3x3': 9,
+      '4x4': 16
+    };
+
+    const maxCount = limits[this.activeLayout] || 16;
+
+    for (let i = 0; i < 16; i++) {
+      const cell = document.getElementById(`chart-cell-${i}`);
+      if (!cell) continue;
+
+      if (this.soloChartId !== null) {
+        // Solo view mode
+        cell.style.display = i === this.soloChartId ? 'flex' : 'none';
+        cell.classList.toggle('solo-expanded', i === this.soloChartId);
+      } else {
+        cell.style.display = i < maxCount ? 'flex' : 'none';
+        cell.classList.remove('solo-expanded');
+      }
+    }
+  }
+
+  toggleSoloView(id) {
+    if (this.soloChartId === id) {
+      // Exit solo view back to current grid
+      this.soloChartId = null;
+    } else {
+      // Enter solo view
+      this.soloChartId = id;
+    }
+    this.updateVisibilityByLayout();
+    this.reflowAllCharts();
+  }
+
+  /**
+   * Set global timeframe across all 16 charts
+   */
+  setGlobalInterval(interval) {
+    this.charts.forEach((wrapper, id) => {
+      this.changeChartInterval(id, interval);
+    });
+  }
+
+  /**
+   * Change interval for a specific chart
+   */
+  async changeChartInterval(id, interval) {
+    const wrapper = this.charts.get(id);
+    if (!wrapper) return;
+
+    wrapper.config.interval = interval;
+    const btn = document.getElementById(`interval-btn-${id}`);
+    if (btn) {
+      btn.querySelector('span').textContent = interval;
+    }
+
+    const menu = document.getElementById(`interval-menu-${id}`);
+    if (menu) menu.classList.remove('open');
+
+    // Update timeVisible / secondsVisible
+    wrapper.chart.applyOptions({
+      timeScale: {
+        secondsVisible: interval === '1s'
+      }
+    });
+
+    await this.loadChartData(wrapper);
+  }
+
+  /**
+   * Change symbol for a specific chart or all
+   */
+  async changeChartSymbol(id, symbol, exchange = 'binance', marketType = 'spot') {
+    const wrapper = this.charts.get(id);
+    if (!wrapper) return;
+
+    wrapper.config.symbol = symbol.toUpperCase();
+    wrapper.config.exchange = exchange;
+    wrapper.config.marketType = marketType;
+
+    const cell = document.getElementById(`chart-cell-${id}`);
+    if (cell) {
+      cell.querySelector('.symbol-text').textContent = symbol.toUpperCase();
+      cell.querySelector('.exchange-badge').textContent = exchange.toUpperCase();
+    }
+
+    await this.loadChartData(wrapper);
+  }
+
+  /**
+   * Toggle clean mode (hide/show indicators)
+   */
+  toggleCleanMode() {
+    this.hideAllIndicators = !this.hideAllIndicators;
+    this.charts.forEach((wrapper) => {
+      this.applyDataToChart(wrapper, wrapper.candles);
+    });
+    return this.hideAllIndicators;
+  }
+
+  /**
+   * Drawing: Add Support & Resistance horizontal line
+   */
+  addSupportLineAtCurrentPrice(id) {
+    const wrapper = this.charts.get(id);
+    if (!wrapper || !wrapper.candles || wrapper.candles.length === 0) return;
+
+    const lastCandle = wrapper.candles[wrapper.candles.length - 1];
+    const price = lastCandle.close;
+
+    const line = wrapper.mainSeries.createPriceLine({
+      price: price,
+      color: '#00E5FF',
+      lineWidth: 2,
+      lineStyle: 0,
+      axisLabelVisible: true,
+      title: 'S/R Level'
+    });
+
+    wrapper.horizontalLines.push(line);
+    if (window.showToast) {
+      window.showToast('ხაზი დამატებულია', `${wrapper.config.symbol} $${price.toLocaleString()}`, 'success');
+    }
+  }
+
+  promptAddAlert(id) {
+    const wrapper = this.charts.get(id);
+    if (!wrapper || !wrapper.candles || wrapper.candles.length === 0) return;
+
+    const last = wrapper.candles[wrapper.candles.length - 1];
+    const targetPriceStr = prompt(`შეიყვანეთ ალერტის ფასი (${wrapper.config.symbol}):`, last.close);
+    if (!targetPriceStr) return;
+
+    const price = parseFloat(targetPriceStr);
+    if (isNaN(price)) return;
+
+    const alert = window.alertsManager.addAlert(id, wrapper.config.symbol, price, last.close);
+
+    wrapper.mainSeries.createPriceLine({
+      price: alert.price,
+      color: '#FFD600',
+      lineWidth: 1.5,
+      lineStyle: 2,
+      axisLabelVisible: true,
+      title: `🚨 Alert $${alert.price}`
+    });
+
+    if (window.showToast) {
+      window.showToast('ალერტი გააქტიურდა', `${wrapper.config.symbol} ფასზე: $${alert.price}`, 'alert');
+    }
+  }
+
+  setupResizeObserver() {
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+    }
+
+    this.resizeObserver = new ResizeObserver(() => {
+      this.reflowAllCharts();
+    });
+
+    this.resizeObserver.observe(this.container);
+  }
+
+  reflowAllCharts() {
+    requestAnimationFrame(() => {
+      this.charts.forEach((wrapper, id) => {
+        const cell = document.getElementById(`chart-cell-${id}`);
+        if (!cell || cell.style.display === 'none') return;
+
+        const canvasEl = document.getElementById(`canvas-container-${id}`);
+        if (canvasEl && wrapper.chart) {
+          const w = canvasEl.clientWidth;
+          const h = canvasEl.clientHeight;
+          if (w > 0 && h > 0) {
+            wrapper.chart.applyOptions({ width: w, height: h });
+          }
+        }
+      });
+    });
+  }
+
+  setTheme(themeName) {
+    this.currentTheme = themeName;
+    const colors = this.getThemeColors(themeName);
+
+    this.charts.forEach((wrapper) => {
+      if (wrapper.chart) {
+        wrapper.chart.applyOptions({
+          layout: {
+            background: { type: 'solid', color: colors.bg },
+            textColor: colors.text
+          },
+          grid: {
+            vertLines: { color: colors.grid },
+            horzLines: { color: colors.grid }
+          },
+          rightPriceScale: { borderColor: colors.border },
+          timeScale: { borderColor: colors.border }
+        });
+      }
+    });
+  }
+
+  destroyAll() {
+    this.charts.forEach((wrapper) => {
+      if (wrapper.unsubscribeWs) wrapper.unsubscribeWs();
+      if (wrapper.chart) wrapper.chart.remove();
+    });
+    this.charts.clear();
+  }
+}
+
+window.chartManager = new ChartManager();

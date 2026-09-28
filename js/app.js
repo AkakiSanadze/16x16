@@ -1,0 +1,719 @@
+/**
+ * Main Application Controller (16x16 Multi-Chart Pro Terminal).
+ * Ties together UI, Hotkeys, Modals, Pine Script Editor, Watchlist, and PWA.
+ */
+class AppController {
+  constructor() {
+    this.currentWorkspace = null;
+    this.allWorkspaces = [];
+    this.targetChartForSearch = 0;
+    this.targetChartForIndicators = 0;
+    this.isZenMode = false;
+  }
+
+  async init() {
+    console.log('[App] Initializing 16x16 Multi-Chart Terminal...');
+
+    // 1. Register PWA Service Worker if supported
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      navigator.serviceWorker.register('./sw.js').then((reg) => {
+        console.log('[PWA] Service Worker registered with scope:', reg.scope);
+      }).catch((err) => {
+        console.warn('[PWA] Service Worker registration failed:', err);
+      });
+    }
+
+    // 2. Load Workspaces
+    await this.loadWorkspaces();
+
+    // 3. Initialize Top Controls & Events
+    this.setupNavbarEvents();
+    this.setupHotkeys();
+    this.setupModals();
+    this.setupWatchlist();
+    this.setupConfluenceRadar();
+
+    // 4. Request Notifications
+    window.alertsManager.requestPermission();
+
+    console.log('[App] Multi-Chart Terminal Ready.');
+  }
+
+  async loadWorkspaces() {
+    const saved = await window.storageManager.getAll('workspaces');
+    const defaultWorkspaces = window.storageManager.getDefaultWorkspaces();
+
+    if (!saved || saved.length === 0) {
+      this.allWorkspaces = defaultWorkspaces;
+      for (const ws of defaultWorkspaces) {
+        await window.storageManager.set('workspaces', ws.id, ws);
+      }
+    } else {
+      this.allWorkspaces = saved;
+    }
+
+    // Default workspace: BTC 16 Timeframes
+    this.currentWorkspace = this.allWorkspaces.find((w) => w.id === 'btc-16-tf') || this.allWorkspaces[0];
+
+    this.renderWorkspaceSelect();
+    await window.chartManager.initLayout(this.currentWorkspace);
+  }
+
+  renderWorkspaceSelect() {
+    const select = document.getElementById('select-workspace');
+    if (!select) return;
+
+    select.innerHTML = '';
+    this.allWorkspaces.forEach((ws) => {
+      const opt = document.createElement('option');
+      opt.value = ws.id;
+      opt.textContent = ws.name;
+      if (ws.id === this.currentWorkspace.id) opt.selected = true;
+      select.appendChild(opt);
+    });
+  }
+
+  setupNavbarEvents() {
+    // Grid layout switcher
+    document.querySelectorAll('.btn-grid-layout').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const layout = btn.dataset.layout;
+        document.querySelectorAll('.btn-grid-layout').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        window.chartManager.setLayout(layout);
+        this.saveCurrentState();
+      });
+    });
+
+    // Workspace change
+    const wsSelect = document.getElementById('select-workspace');
+    if (wsSelect) {
+      wsSelect.addEventListener('change', async (e) => {
+        const selectedId = e.target.value;
+        const target = this.allWorkspaces.find((w) => w.id === selectedId);
+        if (target) {
+          this.currentWorkspace = target;
+          await window.chartManager.initLayout(this.currentWorkspace);
+          // Update active grid button
+          document.querySelectorAll('.btn-grid-layout').forEach((b) => {
+            b.classList.toggle('active', b.dataset.layout === this.currentWorkspace.layout);
+          });
+        }
+      });
+    }
+
+    // Save New Workspace button
+    const btnSaveWs = document.getElementById('btn-save-workspace');
+    if (btnSaveWs) {
+      btnSaveWs.addEventListener('click', () => this.promptSaveNewWorkspace());
+    }
+
+    // Crosshair Sync toggle
+    const chkSync = document.getElementById('chk-crosshair-sync');
+    if (chkSync) {
+      chkSync.checked = window.chartManager.crosshairSync;
+      chkSync.addEventListener('change', (e) => {
+        window.chartManager.crosshairSync = e.target.checked;
+        this.showToast('Crosshair Sync', e.target.checked ? 'კურსორის სინქრონიზაცია ჩართულია' : 'გამორთულია', 'info');
+      });
+    }
+
+    // Clean Mode toggle (hide all indicators)
+    const btnClean = document.getElementById('btn-clean-mode');
+    if (btnClean) {
+      btnClean.addEventListener('click', () => {
+        const isHidden = window.chartManager.toggleCleanMode();
+        btnClean.classList.toggle('active', isHidden);
+        this.showToast('Clean Mode', isHidden ? 'ინდიკატორები დამალულია (სუფთა ჩარტი)' : 'ინდიკატორები გამოჩნდა', 'info');
+      });
+    }
+
+    // Zen Mode / Fullscreen
+    const btnZen = document.getElementById('btn-zen-mode');
+    if (btnZen) {
+      btnZen.addEventListener('click', () => this.toggleZenMode());
+    }
+
+    // Watchlist Sidebar toggle
+    const btnWatchlist = document.getElementById('btn-toggle-watchlist');
+    if (btnWatchlist) {
+      btnWatchlist.addEventListener('click', () => {
+        const sidebar = document.getElementById('watchlist-sidebar');
+        if (sidebar) {
+          sidebar.classList.toggle('open');
+          window.chartManager.reflowAllCharts();
+        }
+      });
+    }
+
+    // Global Timeframe Quickbar
+    document.querySelectorAll('.btn-global-tf').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tf = btn.dataset.tf;
+        document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        window.chartManager.setGlobalInterval(tf);
+        this.showToast('ტაიმფრეიმი', `ყველა ჩარტი გადავიდა: ${tf}`, 'info');
+      });
+    });
+
+    // Theme selector
+    const themeSelect = document.getElementById('select-theme');
+    if (themeSelect) {
+      themeSelect.addEventListener('change', (e) => {
+        const theme = e.target.value;
+        document.body.className = `theme-${theme}`;
+        window.chartManager.setTheme(theme);
+      });
+    }
+
+    // JSON Export & Import
+    const btnExport = document.getElementById('btn-export-config');
+    if (btnExport) {
+      btnExport.addEventListener('click', () => this.exportConfigJSON());
+    }
+    const fileImport = document.getElementById('input-import-config');
+    if (fileImport) {
+      fileImport.addEventListener('change', (e) => this.importConfigJSON(e));
+    }
+
+    // Pine Script Editor button
+    const btnPine = document.getElementById('btn-open-pine');
+    if (btnPine) {
+      btnPine.addEventListener('click', () => this.openPineModal());
+    }
+  }
+
+  setupHotkeys() {
+    window.addEventListener('keydown', (e) => {
+      // Cmd+K or Ctrl+K for Symbol Search
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        this.openSymbolSearch(window.chartManager.activeChartId);
+      }
+
+      // F11 or Esc for Zen Mode
+      if (e.key === 'F11') {
+        e.preventDefault();
+        this.toggleZenMode();
+      }
+
+      // Esc closes open modals or menus
+      if (e.key === 'Escape') {
+        this.closeAllModals();
+        if (window.chartManager.soloChartId !== null) {
+          window.chartManager.toggleSoloView(window.chartManager.soloChartId);
+        }
+      }
+    });
+
+    // Close dropdowns on window click
+    window.addEventListener('click', (e) => {
+      if (!e.target.closest('.dropdown')) {
+        document.querySelectorAll('.dropdown-menu').forEach((m) => m.classList.remove('open'));
+      }
+    });
+  }
+
+  toggleZenMode() {
+    this.isZenMode = !this.isZenMode;
+    document.body.classList.toggle('zen-mode', this.isZenMode);
+
+    if (this.isZenMode) {
+      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+    } else {
+      if (document.exitFullscreen && document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    window.chartManager.reflowAllCharts();
+  }
+
+  setupModals() {
+    // Symbol Search Modal
+    const searchInput = document.getElementById('symbol-search-input');
+    if (searchInput) {
+      searchInput.addEventListener('input', async (e) => {
+        const results = await window.dataFeedManager.searchSymbols(e.target.value);
+        this.renderSearchResults(results);
+      });
+    }
+
+    // Modal Close buttons
+    document.querySelectorAll('.modal-backdrop, .btn-modal-close').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        if (e.target === el) this.closeAllModals();
+      });
+    });
+  }
+
+  openSymbolSearch(chartId = 0) {
+    this.targetChartForSearch = chartId;
+    const modal = document.getElementById('modal-symbol-search');
+    const input = document.getElementById('symbol-search-input');
+    if (modal && input) {
+      modal.classList.add('open');
+      input.value = '';
+      input.focus();
+      window.dataFeedManager.searchSymbols('').then((res) => this.renderSearchResults(res));
+    }
+  }
+
+  renderSearchResults(results) {
+    const list = document.getElementById('symbol-search-results');
+    if (!list) return;
+
+    list.innerHTML = '';
+    results.forEach((item) => {
+      const row = document.createElement('div');
+      row.className = 'search-item';
+      row.innerHTML = `
+        <div class="search-item-left">
+          <span class="search-symbol">${item.symbol}</span>
+          <span class="search-name">${item.name}</span>
+        </div>
+        <div class="search-item-right">
+          <span class="badge">${item.exchange}</span>
+          <span class="badge ${item.market.toLowerCase()}">${item.market}</span>
+          <button class="btn-xs btn-apply-all" title="ყველა 16 ჩარტზე გავრცელება">All</button>
+        </div>
+      `;
+
+      row.addEventListener('click', (e) => {
+        if (e.target.classList.contains('btn-apply-all')) {
+          e.stopPropagation();
+          // Apply to all 16 charts
+          window.chartManager.charts.forEach((wrapper, cid) => {
+            window.chartManager.changeChartSymbol(cid, item.symbol, item.exchange.toLowerCase(), item.market.toLowerCase());
+          });
+          this.closeAllModals();
+          this.showToast('სიმბოლო', `${item.symbol} გავრცელდა ყველა 16 ჩარტზე`, 'success');
+        } else {
+          // Apply to active chart
+          window.chartManager.changeChartSymbol(this.targetChartForSearch, item.symbol, item.exchange.toLowerCase(), item.market.toLowerCase());
+          this.closeAllModals();
+        }
+      });
+
+      list.appendChild(row);
+    });
+  }
+
+  openIndicatorModal(chartId) {
+    this.targetChartForIndicators = chartId;
+    const wrapper = window.chartManager.charts.get(chartId);
+    if (!wrapper) return;
+
+    const modal = document.getElementById('modal-indicators');
+    if (!modal) return;
+
+    // Set checkboxes based on current indicators
+    const hasBB = wrapper.config.indicators.some((ind) => ind.id === 'bb' && ind.enabled);
+    const hasRSI = wrapper.config.indicators.some((ind) => ind.id === 'rsi' && ind.enabled);
+    const hasMACD = wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled);
+    const hasVol = wrapper.config.indicators.some((ind) => ind.id === 'volume' && ind.enabled);
+
+    document.getElementById('ind-bb-chk').checked = hasBB;
+    document.getElementById('ind-rsi-chk').checked = hasRSI;
+    document.getElementById('ind-macd-chk').checked = hasMACD;
+    document.getElementById('ind-vol-chk').checked = hasVol;
+
+    modal.classList.add('open');
+  }
+
+  saveIndicatorsModal(applyToAll = false) {
+    const hasBB = document.getElementById('ind-bb-chk').checked;
+    const hasRSI = document.getElementById('ind-rsi-chk').checked;
+    const hasMACD = document.getElementById('ind-macd-chk').checked;
+    const hasVol = document.getElementById('ind-vol-chk').checked;
+
+    const newIndicators = [
+      { id: 'bb', enabled: hasBB, params: { length: 20, mult: 2.0 } },
+      { id: 'rsi', enabled: hasRSI, params: { length: 14 } },
+      { id: 'macd', enabled: hasMACD, params: { fast: 12, slow: 26, signal: 9 } },
+      { id: 'volume', enabled: hasVol, params: {} }
+    ];
+
+    if (applyToAll) {
+      window.chartManager.charts.forEach((wrapper) => {
+        wrapper.config.indicators = JSON.parse(JSON.stringify(newIndicators));
+        window.chartManager.applyDataToChart(wrapper, wrapper.candles);
+      });
+      this.showToast('ინდიკატორები', 'პარამეტრები შეინახა ყველა 16 ჩარტზე', 'success');
+    } else {
+      const wrapper = window.chartManager.charts.get(this.targetChartForIndicators);
+      if (wrapper) {
+        wrapper.config.indicators = newIndicators;
+        window.chartManager.applyDataToChart(wrapper, wrapper.candles);
+      }
+      this.showToast('ინდიკატორები', 'პარამეტრები განახლდა', 'success');
+    }
+
+    this.closeAllModals();
+  }
+
+  /**
+   * Pine Script Editor Modal
+   */
+  async openPineModal() {
+    const modal = document.getElementById('modal-pine-editor');
+    if (!modal) return;
+
+    // Load templates
+    const templates = window.storageManager.getDefaultPineScripts();
+    const select = document.getElementById('pine-template-select');
+    select.innerHTML = '<option value="">-- აირჩიეთ მზა შაბლონი --</option>';
+    templates.forEach((t) => {
+      const opt = document.createElement('option');
+      opt.value = t.id;
+      opt.textContent = `${t.name} (${t.author})`;
+      select.appendChild(opt);
+    });
+
+    select.onchange = () => {
+      const chosen = templates.find((t) => t.id === select.value);
+      if (chosen) {
+        document.getElementById('pine-code-editor').value = chosen.code;
+      }
+    };
+
+    if (!document.getElementById('pine-code-editor').value) {
+      document.getElementById('pine-code-editor').value = templates[0].code;
+    }
+
+    modal.classList.add('open');
+  }
+
+  runPineScript(applyToAll = false) {
+    const code = document.getElementById('pine-code-editor').value;
+    const compileResult = window.pineEngine.compile(code);
+
+    const logEl = document.getElementById('pine-compile-log');
+
+    if (!compileResult.success) {
+      logEl.className = 'compile-log error';
+      logEl.textContent = `❌ შეცდომა კომპილაციაში: ${compileResult.error}`;
+      return;
+    }
+
+    logEl.className = 'compile-log success';
+    logEl.textContent = `✅ წარმატებით დაკომპილირდა: "${compileResult.title}" (Overlay: ${compileResult.overlay})`;
+
+    if (applyToAll) {
+      window.chartManager.charts.forEach((w, id) => {
+        window.chartManager.addCustomPineIndicator(id, compileResult);
+      });
+      this.showToast('Pine Script', `"${compileResult.title}" დაემატა 16-ვე ჩარტზე!`, 'success');
+    } else {
+      window.chartManager.addCustomPineIndicator(window.chartManager.activeChartId, compileResult);
+      this.showToast('Pine Script', `"${compileResult.title}" დაემატა აქტიურ ჩარტზე`, 'success');
+    }
+
+    setTimeout(() => this.closeAllModals(), 1200);
+  }
+
+  /**
+   * Watchlist Sidebar
+   */
+  setupWatchlist() {
+    const listEl = document.getElementById('watchlist-items');
+    if (!listEl) return;
+
+    const defaultWatchlist = [
+      { sym: 'BTCUSDT', price: '66,240', chg: '+2.8%' },
+      { sym: 'ETHUSDT', price: '3,480', chg: '+1.9%' },
+      { sym: 'SOLUSDT', price: '158.40', chg: '+4.5%' },
+      { sym: 'BNBUSDT', price: '585.10', chg: '+0.6%' },
+      { sym: 'XRPUSDT', price: '0.6120', chg: '+3.1%' },
+      { sym: 'DOGEUSDT', price: '0.1280', chg: '+5.4%' },
+      { sym: 'ADAUSDT', price: '0.4120', chg: '+1.2%' },
+      { sym: 'AVAXUSDT', price: '29.30', chg: '+3.8%' },
+      { sym: 'LINKUSDT', price: '12.80', chg: '+2.2%' },
+      { sym: 'SUIUSDT', price: '1.740', chg: '+8.9%' },
+      { sym: 'PEPEUSDT', price: '0.0000104', chg: '+6.2%' },
+      { sym: 'WIFUSDT', price: '2.140', chg: '+7.1%' },
+      { sym: 'NEARUSDT', price: '5.20', chg: '+3.4%' },
+      { sym: 'INJUSDT', price: '22.40', chg: '+1.8%' }
+    ];
+
+    listEl.innerHTML = '';
+    defaultWatchlist.forEach((item) => {
+      const row = document.createElement('div');
+      row.className = 'watchlist-item';
+      row.draggable = true;
+      const isUp = item.chg.startsWith('+');
+
+      row.innerHTML = `
+        <div class="wl-left">
+          <span class="wl-symbol">${item.sym}</span>
+        </div>
+        <div class="wl-right">
+          <span class="wl-price">$${item.price}</span>
+          <span class="wl-change ${isUp ? 'up' : 'down'}">${item.chg}</span>
+        </div>
+      `;
+
+      row.addEventListener('click', () => {
+        window.chartManager.changeChartSymbol(window.chartManager.activeChartId, item.sym, 'binance', 'spot');
+        this.showToast('Watchlist', `${item.sym} დაყენდა აქტიურ ჩარტზე`, 'info');
+      });
+
+      row.addEventListener('dragstart', (e) => {
+        e.dataTransfer.setData('text/plain', item.sym);
+      });
+
+      listEl.appendChild(row);
+    });
+
+    // Make charts drag-and-drop targets
+    document.querySelectorAll('.chart-cell').forEach((cell) => {
+      cell.addEventListener('dragover', (e) => e.preventDefault());
+      cell.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const sym = e.dataTransfer.getData('text/plain');
+        const chartId = parseInt(cell.dataset.chartId);
+        if (sym && !isNaN(chartId)) {
+          window.chartManager.changeChartSymbol(chartId, sym, 'binance', 'spot');
+        }
+      });
+    });
+  }
+
+  closeAllModals() {
+    document.querySelectorAll('.modal').forEach((m) => m.classList.remove('open'));
+  }
+
+  showToast(title, body, type = 'info') {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+    toast.innerHTML = `
+      <div class="toast-title">${title}</div>
+      <div class="toast-body">${body}</div>
+    `;
+
+    container.appendChild(toast);
+    setTimeout(() => {
+      toast.classList.add('fade-out');
+      setTimeout(() => toast.remove(), 400);
+    }, 3500);
+  }
+
+  async promptSaveNewWorkspace() {
+    const name = prompt('შეიყვანეთ სამუშაო სივრცის სახელი:', 'ჩემი სტრატეგია 4x4');
+    if (!name) return;
+
+    const chartsState = [];
+    window.chartManager.charts.forEach((w, id) => {
+      chartsState.push({
+        id,
+        symbol: w.config.symbol,
+        exchange: w.config.exchange,
+        marketType: w.config.marketType,
+        interval: w.config.interval,
+        chartType: w.config.chartType,
+        indicators: w.config.indicators
+      });
+    });
+
+    const newWs = {
+      id: 'ws_' + Date.now(),
+      name,
+      description: 'მომხმარებლის შენახული სივრცე',
+      layout: window.chartManager.activeLayout,
+      crosshairSync: window.chartManager.crosshairSync,
+      charts: chartsState
+    };
+
+    await window.storageManager.set('workspaces', newWs.id, newWs);
+    this.allWorkspaces.push(newWs);
+    this.currentWorkspace = newWs;
+    this.renderWorkspaceSelect();
+    this.showToast('შენახვა', `სამუშაო სივრცე "${name}" წარმატებით შეინახა!`, 'success');
+  }
+
+  exportConfigJSON() {
+    const data = {
+      version: '1.0',
+      exportedAt: new Date().toISOString(),
+      workspaces: this.allWorkspaces,
+      activeWorkspaceId: this.currentWorkspace.id,
+      theme: window.chartManager.currentTheme
+    };
+
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `multi-chart-16x16-backup-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    this.showToast('ექსპორტი', 'კონფიგურაციის JSON ფაილი გადმოწერილია', 'success');
+  }
+
+  importConfigJSON(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+      try {
+        const parsed = JSON.parse(e.target.result);
+        if (parsed.workspaces && Array.isArray(parsed.workspaces)) {
+          for (const ws of parsed.workspaces) {
+            await window.storageManager.set('workspaces', ws.id, ws);
+          }
+          this.showToast('იმპორტი', 'კონფიგურაცია წარმატებით ჩაიტვირთა!', 'success');
+          setTimeout(() => location.reload(), 800);
+        }
+      } catch (err) {
+        alert('არასწორი JSON ფაილი!');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  async saveCurrentState() {
+    if (!this.currentWorkspace) return;
+    this.currentWorkspace.layout = window.chartManager.activeLayout;
+    this.currentWorkspace.crosshairSync = window.chartManager.crosshairSync;
+    await window.storageManager.set('workspaces', this.currentWorkspace.id, this.currentWorkspace);
+  }
+
+  /**
+   * Confluence Radar Setup & Realtime Polling
+   */
+  setupConfluenceRadar() {
+    const btnRadar = document.getElementById('btn-open-confluence');
+    const modalRadar = document.getElementById('modal-confluence');
+    const selectInd = document.getElementById('radar-indicator-select');
+    const selectThresh = document.getElementById('radar-threshold-select');
+    const chkAudio = document.getElementById('radar-audio-chk');
+
+    if (btnRadar && modalRadar) {
+      btnRadar.addEventListener('click', () => {
+        this.updateConfluenceModalUI();
+        modalRadar.classList.add('open');
+      });
+    }
+
+    if (selectInd) {
+      selectInd.addEventListener('change', (e) => {
+        window.confluenceRadar.targetIndicator = e.target.value;
+        this.updateConfluenceModalUI();
+      });
+    }
+
+    if (selectThresh) {
+      selectThresh.addEventListener('change', (e) => {
+        window.confluenceRadar.thresholdPct = parseInt(e.target.value);
+        this.updateConfluenceModalUI();
+      });
+    }
+
+    if (chkAudio) {
+      chkAudio.addEventListener('change', (e) => {
+        window.confluenceRadar.audioAlertEnabled = e.target.checked;
+      });
+    }
+
+    // Run radar scan every 2 seconds
+    setInterval(() => {
+      this.pollConfluenceRadar();
+    }, 2000);
+  }
+
+  pollConfluenceRadar() {
+    if (!window.confluenceRadar) return;
+    const report = window.confluenceRadar.scanAllCharts();
+    if (!report) return;
+
+    // Update Top Navbar Button
+    const btnRadar = document.getElementById('btn-open-confluence');
+    const summaryText = document.getElementById('radar-summary-text');
+
+    if (btnRadar && summaryText) {
+      btnRadar.className = 'radar-pill-btn';
+      if (report.consensus === 'full_bullish') {
+        btnRadar.classList.add('full-bullish');
+        summaryText.textContent = `⚡ ${report.indicator}: ${report.bullishCount}/${report.total} BULL (100%) 🔥`;
+      } else if (report.consensus === 'full_bearish') {
+        btnRadar.classList.add('full-bearish');
+        summaryText.textContent = `⚡ ${report.indicator}: ${report.bearishCount}/${report.total} BEAR (100%) 🚨`;
+      } else {
+        const topState = report.bullishCount >= report.bearishCount ? 'Bull' : 'Bear';
+        const topCount = Math.max(report.bullishCount, report.bearishCount);
+        summaryText.textContent = `Radar: ${report.indicator} ${topCount}/${report.total} ${topState}`;
+      }
+    }
+
+    // If modal is open, update table contents
+    const modal = document.getElementById('modal-confluence');
+    if (modal && modal.classList.contains('open')) {
+      this.updateConfluenceModalUI(report);
+    }
+  }
+
+  updateConfluenceModalUI(existingReport = null) {
+    const report = existingReport || window.confluenceRadar.scanAllCharts();
+    if (!report) return;
+
+    const bullScore = document.getElementById('radar-bull-score');
+    const bearScore = document.getElementById('radar-bear-score');
+    const overallStatus = document.getElementById('radar-overall-status');
+    const tableBody = document.getElementById('confluence-table-body');
+
+    if (bullScore) bullScore.textContent = `${report.bullishPct}% (${report.bullishCount}/${report.total})`;
+    if (bearScore) bearScore.textContent = `${report.bearishPct}% (${report.bearishCount}/${report.total})`;
+
+    if (overallStatus) {
+      if (report.consensus === 'full_bullish') {
+        overallStatus.className = 'badge-status bullish';
+        overallStatus.textContent = '🔥 100% FULL BULLISH CONSENSUS';
+      } else if (report.consensus === 'full_bearish') {
+        overallStatus.className = 'badge-status bearish';
+        overallStatus.textContent = '🚨 100% FULL BEARISH CONSENSUS';
+      } else if (report.bullishPct >= 70) {
+        overallStatus.className = 'badge-status bullish';
+        overallStatus.textContent = 'STRONG BULLISH MOMENTUM';
+      } else if (report.bearishPct >= 70) {
+        overallStatus.className = 'badge-status bearish';
+        overallStatus.textContent = 'STRONG BEARISH MOMENTUM';
+      } else {
+        overallStatus.className = 'badge-status neutral';
+        overallStatus.textContent = 'MIXED / NEUTRAL CONFLICT';
+      }
+    }
+
+    if (tableBody) {
+      tableBody.innerHTML = '';
+      report.details.forEach((row) => {
+        const tr = document.createElement('tr');
+        const isBull = row.state === 'bullish';
+        const isBear = row.state === 'bearish';
+        const statusClass = isBull ? 'bullish' : (isBear ? 'bearish' : 'neutral');
+        const statusIcon = isBull ? '🟢 Bullish' : (isBear ? '🔴 Bearish' : '⚪ Neutral');
+
+        tr.innerHTML = `
+          <td><strong>${row.interval}</strong></td>
+          <td>${row.symbol}</td>
+          <td><span class="badge-status ${statusClass}">${statusIcon}</span></td>
+          <td style="color: var(--text-secondary); font-family: var(--font-mono); font-size: 11px;">${row.reason}</td>
+        `;
+        tableBody.appendChild(tr);
+      });
+    }
+  }
+}
+
+window.app = new AppController();
+window.showToast = (title, body, type) => window.app.showToast(title, body, type);
+
+window.addEventListener('DOMContentLoaded', () => {
+  window.app.init();
+});

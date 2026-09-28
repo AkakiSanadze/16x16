@@ -1,0 +1,174 @@
+/**
+ * Multi-Timeframe Confluence & Consensus Radar Engine.
+ * Scans all active charts/timeframes in real time and calculates
+ * directional alignment (Bullish / Bearish / Neutral) across selected indicators.
+ */
+class ConfluenceRadar {
+  constructor() {
+    this.targetIndicator = 'macd'; // 'macd' | 'rsi' | 'bb' | 'ema' | 'custom'
+    this.thresholdPct = 100; // 100% for strict consensus, or 80%
+    this.lastTriggeredState = null; // 'bullish' | 'bearish' | null
+    this.activeTimeframeFilter = new Set(); // if empty, checks all active charts
+    this.audioAlertEnabled = true;
+  }
+
+  /**
+   * Evaluate a single chart's bullish/bearish state for the selected indicator
+   */
+  evaluateChartState(wrapper) {
+    if (!wrapper || !wrapper.candles || wrapper.candles.length < 30) {
+      return { state: 'neutral', score: 0, reason: 'არასაკმარისი მონაცემები' };
+    }
+
+    const candles = wrapper.candles;
+    const last = candles[candles.length - 1];
+
+    if (this.targetIndicator === 'macd') {
+      const macd = IndicatorsEngine.calculateMACD(candles, 12, 26, 9);
+      if (!macd || macd.hist.length === 0) return { state: 'neutral', score: 0, reason: 'N/A' };
+
+      const lastHist = macd.hist[macd.hist.length - 1].value;
+      const lastMacd = macd.macd[macd.macd.length - 1].value;
+      const lastSig = macd.signal[macd.signal.length - 1].value;
+
+      if (lastHist > 0 && lastMacd >= lastSig) {
+        return { state: 'bullish', score: 1, reason: `Hist: +${lastHist.toFixed(2)} (MACD > Signal)` };
+      } else if (lastHist < 0 && lastMacd <= lastSig) {
+        return { state: 'bearish', score: -1, reason: `Hist: ${lastHist.toFixed(2)} (MACD < Signal)` };
+      }
+      return { state: 'neutral', score: 0, reason: `Hist: ${lastHist.toFixed(2)}` };
+    }
+
+    if (this.targetIndicator === 'rsi') {
+      const rsiList = IndicatorsEngine.calculateRSI(candles, 14);
+      if (!rsiList || rsiList.length === 0) return { state: 'neutral', score: 0, reason: 'N/A' };
+      const lastRSI = rsiList[rsiList.length - 1].value;
+
+      if (lastRSI >= 55) {
+        return { state: 'bullish', score: 1, reason: `RSI: ${lastRSI.toFixed(1)} (>50 Trend)` };
+      } else if (lastRSI <= 45) {
+        return { state: 'bearish', score: -1, reason: `RSI: ${lastRSI.toFixed(1)} (<50 Trend)` };
+      }
+      return { state: 'neutral', score: 0, reason: `RSI: ${lastRSI.toFixed(1)}` };
+    }
+
+    if (this.targetIndicator === 'bb') {
+      const bb = IndicatorsEngine.calculateBollingerBands(candles, 20, 2.0);
+      if (!bb || bb.middle.length === 0) return { state: 'neutral', score: 0, reason: 'N/A' };
+      const lastMid = bb.middle[bb.middle.length - 1].value;
+
+      if (last.close > lastMid) {
+        return { state: 'bullish', score: 1, reason: `ფასი ($${last.close.toLocaleString()}) > SMA20 Mid ($${lastMid.toFixed(0)})` };
+      } else {
+        return { state: 'bearish', score: -1, reason: `ფასი ($${last.close.toLocaleString()}) < SMA20 Mid ($${lastMid.toFixed(0)})` };
+      }
+    }
+
+    if (this.targetIndicator === 'ema') {
+      const emaList = IndicatorsEngine.calculateEMA(candles, 20);
+      if (!emaList || emaList.length === 0) return { state: 'neutral', score: 0, reason: 'N/A' };
+      const lastEma = emaList[emaList.length - 1].value;
+
+      if (last.close > lastEma) {
+        return { state: 'bullish', score: 1, reason: `ფასი > EMA 20` };
+      } else {
+        return { state: 'bearish', score: -1, reason: `ფასი < EMA 20` };
+      }
+    }
+
+    return { state: 'neutral', score: 0, reason: 'N/A' };
+  }
+
+  /**
+   * Scan all active charts and return consensus report
+   */
+  scanAllCharts() {
+    const charts = window.chartManager.charts;
+    const totalVisible = [];
+
+    charts.forEach((wrapper, id) => {
+      const cell = document.getElementById(`chart-cell-${id}`);
+      if (cell && cell.style.display !== 'none') {
+        totalVisible.push(wrapper);
+      }
+    });
+
+    if (totalVisible.length === 0) return null;
+
+    let bullishCount = 0;
+    let bearishCount = 0;
+    let neutralCount = 0;
+    const details = [];
+
+    totalVisible.forEach((wrapper) => {
+      const evaluation = this.evaluateChartState(wrapper);
+      if (evaluation.state === 'bullish') bullishCount++;
+      else if (evaluation.state === 'bearish') bearishCount++;
+      else neutralCount++;
+
+      details.push({
+        id: wrapper.id,
+        interval: wrapper.config.interval,
+        symbol: wrapper.config.symbol,
+        state: evaluation.state,
+        reason: evaluation.reason
+      });
+    });
+
+    const total = totalVisible.length;
+    const bullishPct = Math.round((bullishCount / total) * 100);
+    const bearishPct = Math.round((bearishCount / total) * 100);
+
+    let consensus = 'mixed';
+    if (bullishPct >= this.thresholdPct) consensus = 'full_bullish';
+    else if (bearishPct >= this.thresholdPct) consensus = 'full_bearish';
+    else if (bullishPct >= 70) consensus = 'strong_bullish';
+    else if (bearishPct >= 70) consensus = 'strong_bearish';
+
+    // Trigger notification if state transitioned to full consensus
+    if (consensus === 'full_bullish' && this.lastTriggeredState !== 'bullish') {
+      this.lastTriggeredState = 'bullish';
+      this.onFullConfluenceTriggered('BULLISH', bullishCount, total);
+    } else if (consensus === 'full_bearish' && this.lastTriggeredState !== 'bearish') {
+      this.lastTriggeredState = 'bearish';
+      this.onFullConfluenceTriggered('BEARISH', bearishCount, total);
+    } else if (consensus !== 'full_bullish' && consensus !== 'full_bearish') {
+      this.lastTriggeredState = null;
+    }
+
+    return {
+      indicator: this.targetIndicator.toUpperCase(),
+      total,
+      bullishCount,
+      bearishCount,
+      neutralCount,
+      bullishPct,
+      bearishPct,
+      consensus,
+      details
+    };
+  }
+
+  onFullConfluenceTriggered(direction, count, total) {
+    if (this.audioAlertEnabled && window.alertsManager) {
+      window.alertsManager.playAlertSound('urgent');
+    }
+
+    const title = `🚨 100% MTF ${direction} CONFLUENCE!`;
+    const body = `ყველა ${total}-ვე ტაიმფრეიმზე ${this.targetIndicator.toUpperCase()} იძლევა ერთობლივ ${direction} სიგნალს!`;
+
+    if (window.showToast) {
+      window.showToast(title, body, direction === 'BULLISH' ? 'success' : 'alert');
+    }
+
+    // Pulse charts with glow
+    const container = document.getElementById('charts-grid');
+    if (container) {
+      const glowClass = direction === 'BULLISH' ? 'confluence-glow-bull' : 'confluence-glow-bear';
+      container.classList.add(glowClass);
+      setTimeout(() => container.classList.remove(glowClass), 4000);
+    }
+  }
+}
+
+window.confluenceRadar = new ConfluenceRadar();

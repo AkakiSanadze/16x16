@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>16x16 Multi-Chart Pro Terminal</title>
+  
+  <!-- PWA & Mobile Meta Tags -->
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#0b0e14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+
+  <!-- Stylesheets -->
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/components.css">
+</head>
+<body class="theme-dark">
+  <div id="app-root">
+
+    <!-- Top Navigation Bar -->
+    <header class="top-navbar">
+      <div class="nav-left">
+        <div class="logo-brand" title="16x16 Multi-Chart Terminal" onclick="location.reload()">
+          <span>16x16</span>
+          <span class="badge-tag">PRO</span>
+        </div>
+
+        <!-- Grid Layout Switcher -->
+        <div class="layout-btn-group" title="ჩარტების განლაგება (Grid Layout)">
+          <button class="btn-grid-layout" data-layout="1x1">1x1</button>
+          <button class="btn-grid-layout" data-layout="2x2">2x2</button>
+          <button class="btn-grid-layout" data-layout="3x3">3x3</button>
+          <button class="btn-grid-layout active" data-layout="4x4">4x4 (16)</button>
+        </div>
+
+        <!-- Global Timeframe Quick Bar -->
+        <div class="global-tf-bar" title="გლობალური ტაიმფრეიმის სწრაფი შეცვლა ყველა ჩარტზე">
+          <span class="tf-label">ყველა:</span>
+          <button class="btn-global-tf" data-tf="1s">1s</button>
+          <button class="btn-global-tf" data-tf="1m">1m</button>
+          <button class="btn-global-tf" data-tf="5m">5m</button>
+          <button class="btn-global-tf" data-tf="15m">15m</button>
+          <button class="btn-global-tf" data-tf="1h">1h</button>
+          <button class="btn-global-tf" data-tf="4h">4h</button>
+          <button class="btn-global-tf" data-tf="1d">1D</button>
+        </div>
+
+        <!-- Confluence Radar Pill Button -->
+        <button id="btn-open-confluence" class="radar-pill-btn" title="MTF Confluence Radar (მრავალ-ტაიმფრეიმიანი თანხვედრა)">
+          <span class="radar-dot"></span>
+          <span id="radar-summary-text">MACD Radar: --</span>
+        </button>
+      </div>
+
+      <div class="nav-center">
+        <!-- Workspaces / Presets -->
+        <select id="select-workspace" class="nav-select" title="სამუშაო სივრცე / Preset"></select>
+        <button id="btn-save-workspace" class="btn-nav" title="მიმდინარე სივრცის შენახვა">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          <span>შენახვა</span>
+        </button>
+
+        <!-- Crosshair Sync Toggle -->
+        <label class="toggle-label" title="კურსორის სინქრონიზაცია ყველა ჩარტზე">
+          <input type="checkbox" id="chk-crosshair-sync" checked>
+          <span>Crosshair Sync</span>
+        </label>
+      </div>
+
+      <div class="nav-right">
+        <!-- Pine Script Editor -->
+        <button id="btn-open-pine" class="btn-nav" title="Pine Script რედაქტორი & ქასთომ ინდიკატორები">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span>Pine Script</span>
+        </button>
+
+        <!-- Clean Mode Toggle -->
+        <button id="btn-clean-mode" class="btn-nav" title="სუფთა ჩარტი / ინდიკატორების დამალვა">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>Clean</span>
+        </button>
+
+        <!-- Watchlist Toggle -->
+        <button id="btn-toggle-watchlist" class="btn-nav" title="Watchlist გვერდითი პანელი">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span>Watchlist</span>
+        </button>
+
+        <!-- Theme Selector -->
+        <select id="select-theme" class="nav-select" title="ინტერფეისის თემა">
+          <option value="dark">Dark Slate</option>
+          <option value="oled">OLED Black</option>
+          <option value="light">Light</option>
+        </select>
+
+        <!-- JSON Backup Export & Import -->
+        <button id="btn-export-config" class="btn-icon" title="კონფიგურაციის JSON ექსპორტი">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
+        <label class="btn-icon" title="JSON იმპორტი" style="cursor: pointer;">
+          <input type="file" id="input-import-config" accept=".json" style="display: none;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        </label>
+
+        <!-- Zen / Fullscreen Mode -->
+        <button id="btn-zen-mode" class="btn-icon" title="Zen Mode / სრული ეკრანი (F11)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace Area -->
+    <main class="main-wrapper">
+      <!-- Dynamic 16 Charts Grid -->
+      <section class="charts-grid-container">
+        <div id="charts-grid" class="grid-layout layout-4x4"></div>
+      </section>
+
+      <!-- Watchlist Sidebar -->
+      <aside id="watchlist-sidebar" class="watchlist-sidebar">
+        <div class="wl-header">
+          <span>Watchlist (Top Crypto)</span>
+          <button class="btn-icon" onclick="document.getElementById('watchlist-sidebar').classList.remove('open')">✕</button>
+        </div>
+        <div id="watchlist-items" class="wl-items"></div>
+      </aside>
+    </main>
+
+  </div>
+
+  <!-- ==================== MODALS ==================== -->
+
+  <!-- 1. Quick Symbol Search Modal (Cmd+K) -->
+  <div id="modal-symbol-search" class="modal">
+    <div class="modal-backdrop"></div>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <span class="modal-title">სიმბოლოს ძიება (Symbol Search)</span>
+        <button class="btn-modal-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="search-input-wrapper">
+          <svg class="search-input-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input type="text" id="symbol-search-input" placeholder="მაგ. BTC, ETH, SOL, PEPE, SUI..." autocomplete="off">
+        </div>
+        <div id="symbol-search-results" class="search-results-list"></div>
+      </div>
+      <div class="modal-footer">
+        <span style="font-size: 11px; color: var(--text-muted); margin-right: auto;">რჩევა: დააჭირეთ 'All'-ს ყველა 16 ჩარტზე გასავრცელებლად</span>
+        <button class="btn-secondary btn-modal-close">დახურვა</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Pine Script Code Editor Modal -->
+  <div id="modal-pine-editor" class="modal">
+    <div class="modal-backdrop"></div>
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <span class="modal-title">Pine Script ინდიკატორების რედაქტორი</span>
+        <button class="btn-modal-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="pine-toolbar">
+          <select id="pine-template-select" class="nav-select"></select>
+          <span style="font-size: 11px; color: var(--text-muted);">მხარდაჭერილია: indicator, plot, ta.ema, ta.rsi, ta.macd, crossover, close[1]...</span>
+        </div>
+        <textarea id="pine-code-editor" class="pine-code-area" spellcheck="false"></textarea>
+        <div id="pine-compile-log" class="compile-log"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="window.app.runPineScript(false)">აქტიურ ჩარტზე გაშვება</button>
+        <button class="btn-primary" onclick="window.app.runPineScript(true)">ყველა 16 ჩარტზე დამატება</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Indicators Settings Modal -->
+  <div id="modal-indicators" class="modal">
+    <div class="modal-backdrop"></div>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <span class="modal-title">ინდიკატორების მართვა</span>
+        <button class="btn-modal-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="indicator-row">
+          <div class="indicator-info">
+            <span class="indicator-name">Bollinger Bands (BB)</span>
+            <span class="indicator-desc">SMA 20, 2.0 სტანდარტული გადახრა, ზედა/შუა/ქვედა ზოლები</span>
+          </div>
+          <input type="checkbox" id="ind-bb-chk" checked>
+        </div>
+
+        <div class="indicator-row">
+          <div class="indicator-info">
+            <span class="indicator-name">RSI (Relative Strength Index)</span>
+            <span class="indicator-desc">14 პერიოდიანი Wilder's RMA ოსცილატორი (30/70 დონეები)</span>
+          </div>
+          <input type="checkbox" id="ind-rsi-chk" checked>
+        </div>
+
+        <div class="indicator-row">
+          <div class="indicator-info">
+            <span class="indicator-name">MACD (12, 26, 9)</span>
+            <span class="indicator-desc">Fast EMA, Slow EMA, Signal ხაზი და ჰისტოგრამა</span>
+          </div>
+          <input type="checkbox" id="ind-macd-chk" checked>
+        </div>
+
+        <div class="indicator-row">
+          <div class="indicator-info">
+            <span class="indicator-name">Volume (სავაჭრო მოცულობა)</span>
+            <span class="indicator-desc">ფერადი ჰისტოგრამა სანთლის მიმართულების მიხედვით</span>
+          </div>
+          <input type="checkbox" id="ind-vol-chk" checked>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="window.app.saveIndicatorsModal(false)">მიმდინარე ჩარტზე</button>
+        <button class="btn-primary" onclick="window.app.saveIndicatorsModal(true)">ყველა 16 ჩარტზე მორგება</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Multi-Timeframe Confluence Radar Matrix Modal -->
+  <div id="modal-confluence" class="modal">
+    <div class="modal-backdrop"></div>
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <span class="modal-title">⚡ Multi-Timeframe Confluence Radar (თანხვედრის რადარი)</span>
+        <button class="btn-modal-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+          <label style="display: flex; align-items: center; gap: 6px; font-size: 12px;">
+            <span>სამიზნე ინდიკატორი:</span>
+            <select id="radar-indicator-select" class="nav-select">
+              <option value="macd">MACD (Histogram & Cross)</option>
+              <option value="rsi">RSI Trend (50 Level)</option>
+              <option value="bb">Bollinger Bands (Price vs Mid)</option>
+              <option value="ema">EMA 20 Trend</option>
+            </select>
+          </label>
+
+          <label style="display: flex; align-items: center; gap: 6px; font-size: 12px;">
+            <span>თანხვედრის ზღვარი:</span>
+            <select id="radar-threshold-select" class="nav-select">
+              <option value="100">100% (მკაცრი კონსენსუსი - ყველა ტაიმფრეიმი)</option>
+              <option value="80">80%+ (ძლიერი უმრავლესობა)</option>
+              <option value="70">70%+ (უმრავლესობა)</option>
+            </select>
+          </label>
+
+          <label class="toggle-label" style="margin-left: auto;">
+            <input type="checkbox" id="radar-audio-chk" checked>
+            <span>ხმოვანი ალერტი 100%-ზე</span>
+          </label>
+        </div>
+
+        <!-- Confluence Summary Card -->
+        <div class="confluence-summary-card">
+          <div class="summary-score-box">
+            <span class="summary-score-title">Bullish თანხვედრა</span>
+            <span id="radar-bull-score" class="summary-score-value bullish">0% (0/16)</span>
+          </div>
+          <div class="summary-score-box">
+            <span class="summary-score-title">Bearish თანხვედრა</span>
+            <span id="radar-bear-score" class="summary-score-value bearish">0% (0/16)</span>
+          </div>
+          <div class="summary-score-box" style="align-items: flex-end;">
+            <span class="summary-score-title">საერთო კონსენსუსი</span>
+            <span id="radar-overall-status" class="badge-status neutral">SCANNING</span>
+          </div>
+        </div>
+
+        <!-- Confluence Detail Table -->
+        <table class="confluence-grid-table">
+          <thead>
+            <tr>
+              <th>ტაიმფრეიმი</th>
+              <th>მონეტა</th>
+              <th>სტატუსი</th>
+              <th>ინდიკატორის დეტალები</th>
+            </tr>
+          </thead>
+          <tbody id="confluence-table-body"></tbody>
+        </table>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-primary btn-modal-close">დახურვა</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- JavaScript Scripts (Local & Offline Ready) -->
+  <script src="js/vendor/lightweight-charts.standalone.production.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/data-feed.js"></script>
+  <script src="js/indicators.js"></script>
+  <script src="js/pine-engine.js"></script>
+  <script src="js/confluence-radar.js"></script>
+  <script src="js/alerts.js"></script>
+  <script src="js/chart-manager.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

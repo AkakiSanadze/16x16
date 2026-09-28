@@ -1,0 +1,371 @@
+/**
+ * In-Browser Pine Script Interpreter & Compiler.
+ * Translates Pine Script (v4/v5) syntax into lightning-fast JavaScript series calculations.
+ * Executes on TradingView Lightweight Charts with zero latency.
+ */
+
+/**
+ * Built-in Pine Runtime functions for array/series calculations
+ */
+const PineRuntime = {
+  sma(series, period) {
+    const result = new Array(series.length).fill(NaN);
+    let sum = 0;
+    for (let i = 0; i < series.length; i++) {
+      sum += series[i];
+      if (i >= period) {
+        sum -= series[i - period];
+      }
+      if (i >= period - 1) {
+        result[i] = sum / period;
+      }
+    }
+    return result;
+  },
+
+  ema(series, period) {
+    const result = new Array(series.length).fill(NaN);
+    if (!series || series.length < period) return result;
+    const k = 2 / (period + 1);
+    let sum = 0;
+    for (let i = 0; i < period; i++) sum += series[i];
+    let ema = sum / period;
+    result[period - 1] = ema;
+
+    for (let i = period; i < series.length; i++) {
+      ema = series[i] * k + ema * (1 - k);
+      result[i] = ema;
+    }
+    return result;
+  },
+
+  rsi(series, period = 14) {
+    const result = new Array(series.length).fill(NaN);
+    if (!series || series.length < period + 1) return result;
+
+    let avgGain = 0;
+    let avgLoss = 0;
+    for (let i = 1; i <= period; i++) {
+      const chg = series[i] - series[i - 1];
+      if (chg > 0) avgGain += chg;
+      else avgLoss += Math.abs(chg);
+    }
+    avgGain /= period;
+    avgLoss /= period;
+    result[period] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+
+    for (let i = period + 1; i < series.length; i++) {
+      const chg = series[i] - series[i - 1];
+      const gain = chg > 0 ? chg : 0;
+      const loss = chg < 0 ? Math.abs(chg) : 0;
+      avgGain = (avgGain * (period - 1) + gain) / period;
+      avgLoss = (avgLoss * (period - 1) + loss) / period;
+      result[i] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+    }
+    return result;
+  },
+
+  atr(candles, period = 14) {
+    const result = new Array(candles.length).fill(NaN);
+    if (!candles || candles.length < period + 1) return result;
+
+    const tr = [];
+    for (let i = 1; i < candles.length; i++) {
+      const val = Math.max(
+        candles[i].high - candles[i].low,
+        Math.abs(candles[i].high - candles[i - 1].close),
+        Math.abs(candles[i].low - candles[i - 1].close)
+      );
+      tr.push(val);
+    }
+
+    let sum = 0;
+    for (let i = 0; i < period; i++) sum += tr[i];
+    let atrVal = sum / period;
+    result[period] = atrVal;
+
+    for (let i = period; i < tr.length; i++) {
+      atrVal = (atrVal * (period - 1) + tr[i]) / period;
+      result[i + 1] = atrVal;
+    }
+    return result;
+  },
+
+  highest(series, period) {
+    const result = new Array(series.length).fill(NaN);
+    for (let i = period - 1; i < series.length; i++) {
+      let maxVal = -Infinity;
+      for (let j = 0; j < period; j++) {
+        if (series[i - j] > maxVal) maxVal = series[i - j];
+      }
+      result[i] = maxVal;
+    }
+    return result;
+  },
+
+  lowest(series, period) {
+    const result = new Array(series.length).fill(NaN);
+    for (let i = period - 1; i < series.length; i++) {
+      let minVal = Infinity;
+      for (let j = 0; j < period; j++) {
+        if (series[i - j] < minVal) minVal = series[i - j];
+      }
+      result[i] = minVal;
+    }
+    return result;
+  },
+
+  crossover(s1, s2) {
+    const result = new Array(s1.length).fill(false);
+    for (let i = 1; i < s1.length; i++) {
+      const s1Prev = s1[i - 1];
+      const s1Curr = s1[i];
+      const s2Prev = typeof s2 === 'number' ? s2 : s2[i - 1];
+      const s2Curr = typeof s2 === 'number' ? s2 : s2[i];
+
+      if (s1Prev <= s2Prev && s1Curr > s2Curr) {
+        result[i] = true;
+      }
+    }
+    return result;
+  },
+
+  crossunder(s1, s2) {
+    const result = new Array(s1.length).fill(false);
+    for (let i = 1; i < s1.length; i++) {
+      const s1Prev = s1[i - 1];
+      const s1Curr = s1[i];
+      const s2Prev = typeof s2 === 'number' ? s2 : s2[i - 1];
+      const s2Curr = typeof s2 === 'number' ? s2 : s2[i];
+
+      if (s1Prev >= s2Prev && s1Curr < s2Curr) {
+        result[i] = true;
+      }
+    }
+    return result;
+  },
+
+  change(series) {
+    const result = new Array(series.length).fill(NaN);
+    for (let i = 1; i < series.length; i++) {
+      result[i] = series[i] - series[i - 1];
+    }
+    return result;
+  }
+};
+
+class PineEngine {
+  constructor() {
+    this.customIndicators = new Map();
+  }
+
+  /**
+   * Parse and compile Pine Script into an executable indicator object
+   */
+  compile(pineCode) {
+    const lines = pineCode.split('\n');
+    let title = 'Custom Pine Indicator';
+    let overlay = true;
+    const inputs = [];
+    const plots = [];
+    const shapes = [];
+    const hlines = [];
+
+    // 1. Parse header indicator(...)
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('indicator(') || trimmed.startsWith('study(')) {
+        const titleMatch = trimmed.match(/(?:title\s*=\s*)?["']([^"']+)["']/);
+        if (titleMatch) title = titleMatch[1];
+        if (trimmed.includes('overlay=false') || trimmed.includes('overlay = false')) {
+          overlay = false;
+        } else if (trimmed.includes('overlay=true') || trimmed.includes('overlay = true')) {
+          overlay = true;
+        }
+      }
+    }
+
+    // 2. Build JavaScript code from Pine Script
+    let jsCode = `
+      const n = candles.length;
+      const open = candles.map(c => c.open);
+      const high = candles.map(c => c.high);
+      const low = candles.map(c => c.low);
+      const close = candles.map(c => c.close);
+      const volume = candles.map(c => c.volume);
+      const hl2 = candles.map(c => (c.high + c.low) / 2);
+      const hlc3 = candles.map(c => (c.high + c.low + c.close) / 3);
+      const ohlc4 = candles.map(c => (c.open + c.high + c.low + c.close) / 4);
+
+      const plotsList = [];
+      const shapesList = [];
+      const hlinesList = [];
+
+      function plot(series, options = {}) {
+        let title = "Plot";
+        let color = "#2962FF";
+        let linewidth = 2;
+        if (typeof options === "string") {
+          title = options;
+        } else if (typeof options === "object") {
+          title = options.title || title;
+          color = options.color || color;
+          linewidth = options.linewidth || linewidth;
+        }
+        plotsList.push({ series, title, color, linewidth });
+      }
+
+      function plotshape(condition, options = {}) {
+        let title = "Signal";
+        let color = "#00E676";
+        let style = "triangleup";
+        let location = "belowbar";
+        if (typeof options === "object") {
+          title = options.title || title;
+          color = options.color || color;
+          style = options.style || style;
+          location = options.location || location;
+        }
+        shapesList.push({ condition, title, color, style, location });
+      }
+
+      function hline(price, options = {}) {
+        let title = "HLine";
+        let color = "#787B86";
+        if (typeof options === "object") {
+          title = options.title || title;
+          color = options.color || color;
+        }
+        hlinesList.push({ price, title, color });
+      }
+
+      function input(defVal, title = "") {
+        return defVal;
+      }
+      const input_int = (d) => d;
+      const input_float = (d) => d;
+      const input_source = (d) => d;
+      const input_color = (d) => d;
+    \n`;
+
+    const bodyLines = [];
+    for (let rawLine of lines) {
+      let l = rawLine.trim();
+      // Skip empty and comments
+      if (!l || l.startsWith('//') || l.startsWith('//@')) continue;
+      if (l.startsWith('indicator(') || l.startsWith('study(')) continue;
+
+      // Replace Pine input calls
+      l = l.replace(/input\.int\s*\(/g, 'input_int(')
+           .replace(/input\.float\s*\(/g, 'input_float(')
+           .replace(/input\.source\s*\(/g, 'input_source(')
+           .replace(/input\.color\s*\(/g, 'input_color(');
+
+      // Handle atr with candles parameter
+      l = l.replace(/\bta\.atr\s*\(/g, 'PineRuntime.atr(candles, ')
+           .replace(/(?<!\.)\batr\s*\(/g, 'PineRuntime.atr(candles, ');
+
+      // Replace ta. methods
+      l = l.replace(/\bta\.([a-zA-Z0-9_]+)\s*\(/g, 'PineRuntime.$1(');
+
+      // Support v4 without ta. prefix
+      l = l.replace(/(?<!\.)\b(sma|ema|rsi|macd|crossover|crossunder|highest|lowest|change)\s*\(/g, 'PineRuntime.$1(');
+
+      // Handle reassignments `:=` to `=`
+      l = l.replace(/:\=/g, '=');
+
+      // If line is assignment like `varName = ...`, declare with `let ` if not already declared
+      if (/^[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*/.test(l) && !l.startsWith('var ') && !l.startsWith('let ')) {
+        l = 'let ' + l;
+      }
+
+      bodyLines.push(l);
+    }
+
+    jsCode += bodyLines.join('\n') + `
+      return {
+        plots: plotsList,
+        shapes: shapesList,
+        hlines: hlinesList,
+        overlay: ${overlay},
+        title: ${JSON.stringify(title)}
+      };
+    `;
+
+    try {
+      const runner = new Function('candles', 'PineRuntime', jsCode);
+      return {
+        success: true,
+        title,
+        overlay,
+        run: (candles) => runner(candles, PineRuntime)
+      };
+    } catch (err) {
+      console.error('[PineEngine] Compilation error:', err);
+      return {
+        success: false,
+        error: err.message
+      };
+    }
+  }
+
+  /**
+   * Execute compiled Pine Script on candlestick series
+   */
+  execute(compiledScript, candles) {
+    if (!compiledScript || !compiledScript.success) return null;
+    try {
+      const result = compiledScript.run(candles);
+      // Format plot series into [{time, value}]
+      const formattedPlots = result.plots.map((p) => {
+        const seriesData = [];
+        if (Array.isArray(p.series)) {
+          for (let i = 0; i < candles.length; i++) {
+            const val = p.series[i];
+            if (val !== undefined && val !== null && !isNaN(val)) {
+              seriesData.push({ time: candles[i].time, value: val });
+            }
+          }
+        }
+        return {
+          title: p.title,
+          color: p.color,
+          linewidth: p.linewidth,
+          data: seriesData
+        };
+      });
+
+      // Format shape markers
+      const markers = [];
+      result.shapes.forEach((s) => {
+        if (Array.isArray(s.condition)) {
+          for (let i = 0; i < candles.length; i++) {
+            if (s.condition[i]) {
+              markers.push({
+                time: candles[i].time,
+                position: s.location === 'belowbar' ? 'belowBar' : 'aboveBar',
+                color: s.color,
+                shape: s.style === 'triangleup' ? 'arrowUp' : 'arrowDown',
+                text: s.title
+              });
+            }
+          }
+        }
+      });
+
+      return {
+        title: result.title,
+        overlay: result.overlay,
+        plots: formattedPlots,
+        markers,
+        hlines: result.hlines
+      };
+    } catch (e) {
+      console.error('[PineEngine] Runtime execution error:', e);
+      return null;
+    }
+  }
+}
+
+window.pineEngine = new PineEngine();
+window.PineRuntime = PineRuntime;

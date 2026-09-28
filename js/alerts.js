@@ -1,0 +1,147 @@
+/**
+ * Price Alert & Sound Notification Manager.
+ * Offline Web Audio API Synthesizer + Browser Desktop Notifications.
+ */
+class AlertsManager {
+  constructor() {
+    this.alerts = []; // { id, chartId, symbol, price, direction: 'above'|'below', active: true, triggered: false }
+    this.audioCtx = null;
+    this.hasNotificationPermission = false;
+    this.initNotifications();
+  }
+
+  initNotifications() {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      this.hasNotificationPermission = true;
+    }
+  }
+
+  async requestPermission() {
+    if ('Notification' in window) {
+      const res = await Notification.requestPermission();
+      this.hasNotificationPermission = res === 'granted';
+      return this.hasNotificationPermission;
+    }
+    return false;
+  }
+
+  ensureAudioContext() {
+    if (!this.audioCtx) {
+      const AudioCtxClass = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtxClass) {
+        this.audioCtx = new AudioCtxClass();
+      }
+    }
+    if (this.audioCtx && this.audioCtx.state === 'suspended') {
+      this.audioCtx.resume();
+    }
+  }
+
+  playAlertSound(type = 'ping') {
+    try {
+      this.ensureAudioContext();
+      if (!this.audioCtx) return;
+
+      const osc = this.audioCtx.createOscillator();
+      const gain = this.audioCtx.createGain();
+
+      osc.connect(gain);
+      gain.connect(this.audioCtx.destination);
+
+      const now = this.audioCtx.currentTime;
+
+      if (type === 'ping') {
+        // High crystalline chime
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, now); // A5
+        osc.frequency.exponentialRampToValueAtTime(1760, now + 0.15); // A6
+        gain.gain.setValueAtTime(0.3, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+        osc.start(now);
+        osc.stop(now + 0.5);
+      } else {
+        // Urgent alert double-beep
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(587.33, now);
+        osc.frequency.setValueAtTime(880, now + 0.1);
+        gain.gain.setValueAtTime(0.4, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+        osc.start(now);
+        osc.stop(now + 0.4);
+      }
+    } catch (e) {
+      console.warn('[Alerts] Audio playback warning:', e);
+    }
+  }
+
+  addAlert(chartId, symbol, price, currentPrice) {
+    const direction = price >= currentPrice ? 'above' : 'below';
+    const alert = {
+      id: 'alert_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+      chartId,
+      symbol: symbol.toUpperCase(),
+      price: parseFloat(price),
+      direction,
+      active: true,
+      triggered: false,
+      createdAt: Date.now()
+    };
+    this.alerts.push(alert);
+    this.playAlertSound('ping');
+    return alert;
+  }
+
+  removeAlert(alertId) {
+    this.alerts = this.alerts.filter((a) => a.id !== alertId);
+  }
+
+  getAlertsForChart(chartId) {
+    return this.alerts.filter((a) => a.chartId === chartId && a.active);
+  }
+
+  checkPrice(symbol, currentPrice) {
+    const sym = symbol.toUpperCase();
+    this.alerts.forEach((alert) => {
+      if (!alert.active || alert.triggered || alert.symbol !== sym) return;
+
+      let triggered = false;
+      if (alert.direction === 'above' && currentPrice >= alert.price) {
+        triggered = true;
+      } else if (alert.direction === 'below' && currentPrice <= alert.price) {
+        triggered = true;
+      }
+
+      if (triggered) {
+        alert.triggered = true;
+        alert.active = false;
+        this.triggerAlert(alert, currentPrice);
+      }
+    });
+  }
+
+  triggerAlert(alert, currentPrice) {
+    this.playAlertSound('urgent');
+
+    const title = `🚨 ფასის ალერტი: ${alert.symbol}`;
+    const body = `${alert.symbol} მიაღწია მიზნობრივ ფასს: $${alert.price.toLocaleString()} (მიმდინარე: $${currentPrice.toLocaleString()})`;
+
+    // Show desktop notification if allowed
+    if (this.hasNotificationPermission && 'Notification' in window) {
+      try {
+        new Notification(title, {
+          body,
+          icon: './icons/icon-192.png'
+        });
+      } catch (e) {
+        console.warn('Desktop notification error:', e);
+      }
+    }
+
+    // Show UI toast message
+    if (window.showToast) {
+      window.showToast(title, body, 'alert');
+    }
+  }
+}
+
+window.alertsManager = new AlertsManager();
