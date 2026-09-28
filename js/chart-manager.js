@@ -238,6 +238,9 @@ class ChartManager {
     document.querySelectorAll('.chart-cell').forEach((c) => c.classList.remove('active-focused'));
     const cell = document.getElementById(`chart-cell-${id}`);
     if (cell) cell.classList.add('active-focused');
+    if (window.mobileManager) {
+      window.mobileManager.updateActiveChartUI(id);
+    }
   }
 
   /**
@@ -1159,6 +1162,10 @@ class ChartManager {
 
     changeEl.textContent = `${isUp ? '+' : ''}${changePct.toFixed(2)}%`;
     changeEl.className = `change-val ${isUp ? 'up' : 'down'}`;
+
+    if (id === this.activeChartId && window.mobileManager) {
+      window.mobileManager.updateHeaderPrice(formattedPrice, changePct, isUp);
+    }
   }
 
   /**

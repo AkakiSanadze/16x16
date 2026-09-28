@@ -1,13 +1,16 @@
 // 16x16 Multi-Chart Service Worker
-const CACHE_NAME = 'multi-chart-16x16-v19';
+const CACHE_NAME = 'multi-chart-16x16-v20';
 const ASSETS_TO_CACHE = [
   './',
+  './favicon.ico',
   './index.html',
   './radar-window.html',
   './manifest.json',
   './css/app.css',
   './css/components.css',
+  './css/mobile.css',
   './js/app.js',
+  './js/mobile.js',
   './js/drawing-engine.js',
   './js/dual-screen.js',
   './js/chart-manager.js',
@@ -18,6 +21,10 @@ const ASSETS_TO_CACHE = [
   './js/storage.js',
   './js/alerts.js',
   './js/vendor/lightweight-charts.standalone.production.js',
+  './icons/favicon.svg',
+  './icons/favicon-32x32.png',
+  './icons/favicon-16x16.png',
+  './icons/apple-touch-icon.png',
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];

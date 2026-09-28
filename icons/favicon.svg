@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Background Gradient -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#141c2c" />
+      <stop offset="50%" stop-color="#0e1420" />
+      <stop offset="100%" stop-color="#080c14" />
+    </linearGradient>
+
+    <!-- Subtle Border Gradient -->
+    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2d3b55" />
+      <stop offset="100%" stop-color="#182232" />
+    </linearGradient>
+
+    <!-- Glowing Filters -->
+    <filter id="glowGreen" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="0" stdDeviation="3.5" flood-color="#00f0a0" flood-opacity="0.4" />
+    </filter>
+    <filter id="glowRed" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="0" stdDeviation="3.5" flood-color="#ff4b64" flood-opacity="0.4" />
+    </filter>
+
+    <!-- Green Candlestick Template -->
+    <g id="greenCandle" filter="url(#glowGreen)">
+      <!-- Upper & Lower Wick -->
+      <line x1="0" y1="-26" x2="0" y2="26" stroke="#00f0a0" stroke-width="4" stroke-linecap="round" />
+      <!-- Candle Body -->
+      <rect x="-20" y="-13" width="40" height="26" rx="3" fill="#00f0a0" />
+    </g>
+
+    <!-- Red Candlestick Template -->
+    <g id="redCandle" filter="url(#glowRed)">
+      <!-- Upper & Lower Wick -->
+      <line x1="0" y1="-26" x2="0" y2="26" stroke="#ff4b64" stroke-width="4" stroke-linecap="round" />
+      <!-- Candle Body -->
+      <rect x="-20" y="-13" width="40" height="26" rx="3" fill="#ff4b64" />
+    </g>
+  </defs>
+
+  <!-- Squircle App Container -->
+  <rect x="12" y="12" width="488" height="488" rx="104" fill="url(#bgGrad)" stroke="url(#borderGrad)" stroke-width="4" />
+
+  <!-- 4x4 Grid Background & Borders -->
+  <g id="chartGrid">
+    <!-- Outer Grid Border -->
+    <rect x="88" y="88" width="336" height="336" rx="8" fill="#0b0f17" fill-opacity="0.75" stroke="#232d41" stroke-width="3.5" />
+    
+    <!-- Vertical Grid Lines -->
+    <line x1="172" y1="88" x2="172" y2="424" stroke="#232d41" stroke-width="3" />
+    <line x1="256" y1="88" x2="256" y2="424" stroke="#232d41" stroke-width="3" />
+    <line x1="340" y1="88" x2="340" y2="424" stroke="#232d41" stroke-width="3" />
+
+    <!-- Horizontal Grid Lines -->
+    <line x1="88" y1="172" x2="424" y2="172" stroke="#232d41" stroke-width="3" />
+    <line x1="88" y1="256" x2="424" y2="256" stroke="#232d41" stroke-width="3" />
+    <line x1="88" y1="340" x2="424" y2="340" stroke="#232d41" stroke-width="3" />
+  </g>
+
+  <!-- 16 Candlesticks (Row by Row alternating pattern) -->
+  <g id="candlesticks">
+    <!-- Row 0: centers y = 130 -->
+    <use href="#greenCandle" x="130" y="130" />
+    <use href="#redCandle" x="214" y="130" />
+    <use href="#greenCandle" x="298" y="130" />
+    <use href="#redCandle" x="382" y="130" />
+
+    <!-- Row 1: centers y = 214 -->
+    <use href="#redCandle" x="130" y="214" />
+    <use href="#greenCandle" x="214" y="214" />
+    <use href="#redCandle" x="298" y="214" />
+    <use href="#greenCandle" x="382" y="214" />
+
+    <!-- Row 2: centers y = 298 -->
+    <use href="#greenCandle" x="130" y="298" />
+    <use href="#redCandle" x="214" y="298" />
+    <use href="#greenCandle" x="298" y="298" />
+    <use href="#redCandle" x="382" y="298" />
+
+    <!-- Row 3: centers y = 382 -->
+    <use href="#redCandle" x="130" y="382" />
+    <use href="#greenCandle" x="214" y="382" />
+    <use href="#redCandle" x="298" y="382" />
+    <use href="#greenCandle" x="382" y="382" />
+  </g>
+</svg>

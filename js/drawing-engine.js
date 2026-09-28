@@ -48,15 +48,17 @@ class DrawingEngine {
       btn.classList.toggle('active', btn.dataset.tool === toolName);
     });
 
-    // Toggle pointer events on overlay canvases
+    // Toggle pointer events and touch-action on overlay canvases
     const isDrawing = toolName !== 'cursor';
     document.querySelectorAll('.chart-drawing-overlay').forEach((canvas) => {
       canvas.classList.toggle('drawing-active', isDrawing);
       if (isDrawing) {
         canvas.style.pointerEvents = 'auto';
+        canvas.style.touchAction = 'none';
         canvas.style.cursor = 'crosshair';
       } else {
         canvas.style.pointerEvents = 'none';
+        canvas.style.touchAction = '';
         canvas.style.cursor = 'default';
       }
     });
@@ -319,8 +321,14 @@ class DrawingEngine {
       }
     });
 
-    // Pointer events on canvas
+    // Pointer / Touch events on canvas
     canvas.addEventListener('mousedown', (e) => this.onPointerDown(wrapper, e));
+    canvas.addEventListener('touchstart', (e) => {
+      if (this.activeTool !== 'cursor' || this.dragHandle) {
+        if (e.cancelable) e.preventDefault();
+      }
+      this.onPointerDown(wrapper, e);
+    }, { passive: false });
 
     // Right-click context menu on canvas drawings
     canvas.addEventListener('contextmenu', (e) => {
@@ -341,11 +349,24 @@ class DrawingEngine {
         this.onPointerMove(wrapper, e);
       }
     });
+    window.addEventListener('touchmove', (e) => {
+      if (this.currentDrawing || this.dragHandle) {
+        if (e.cancelable) e.preventDefault();
+        this.onPointerMove(wrapper, e);
+      }
+    }, { passive: false });
+
     window.addEventListener('mouseup', (e) => {
       if (this.currentDrawing || this.dragHandle) {
         this.onPointerUp(wrapper, e);
       }
     });
+    window.addEventListener('touchend', (e) => {
+      if (this.currentDrawing || this.dragHandle) {
+        if (e.cancelable) e.preventDefault();
+        this.onPointerUp(wrapper, e);
+      }
+    }, { passive: false });
 
     // Window resize observer
     const ro = new ResizeObserver(() => {
@@ -361,8 +382,22 @@ class DrawingEngine {
     const canvas = document.getElementById(`drawing-canvas-${wrapper.id}`);
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+
+    let clientX = e.clientX;
+    let clientY = e.clientY;
+
+    if (e.touches && e.touches.length > 0) {
+      clientX = e.touches[0].clientX;
+      clientY = e.touches[0].clientY;
+    } else if (e.changedTouches && e.changedTouches.length > 0) {
+      clientX = e.changedTouches[0].clientX;
+      clientY = e.changedTouches[0].clientY;
+    }
+
+    if (clientX === undefined || clientY === undefined) return null;
+
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
 
     if (x < 0 || x > rect.width || y < 0 || y > rect.height) return null;
 

@@ -1,0 +1,595 @@
+/* ===================================================================
+   16x16 Multi-Chart Pro Terminal - Mobile & Responsive Stylesheet
+   Optimized for Smartphones (Portrait & Landscape) and Small Tablets
+   =================================================================== */
+
+:root {
+  --mobile-bar-height: 82px;
+  --mobile-nav-height: 46px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+
+/* Hide mobile-specific elements on desktop by default */
+.mobile-bottom-bar,
+.mobile-header-badge,
+.btn-mobile-draw-close,
+.sandwich-mobile-only {
+  display: none;
+}
+
+/* ===================================================================
+   Mobile Media Query (Screens <= 768px)
+   =================================================================== */
+@media (max-width: 768px) {
+  /* Safe Area handling */
+  #app-root {
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    padding-top: var(--safe-top);
+    overflow: hidden;
+  }
+
+  /* ---------------- 1. Top Navbar Optimization ---------------- */
+  .top-navbar {
+    height: var(--mobile-nav-height);
+    padding: 0 8px;
+    gap: 6px;
+    justify-content: space-between;
+  }
+
+  /* Hide excessive desktop toolbar elements */
+  .layout-btn-group,
+  .global-tf-bar,
+  .nav-center,
+  .nav-right > button:not(.btn-sandwich):not(#btn-quick-theme) {
+    display: none !important;
+  }
+
+  .sandwich-mobile-only {
+    display: block !important;
+  }
+
+  .nav-left {
+    gap: 6px;
+    flex-shrink: 1;
+    overflow: hidden;
+  }
+
+  .logo-brand {
+    font-size: 12px;
+    gap: 4px;
+    margin-right: 0;
+  }
+
+  .logo-brand .badge-tag {
+    font-size: 8px;
+    padding: 1px 4px;
+  }
+
+  /* Active Chart Info Badge in Navbar */
+  .mobile-header-badge {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    padding: 3px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-primary);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    max-width: 160px;
+    transition: all 0.15s ease;
+  }
+
+  .mobile-header-badge:hover,
+  .mobile-header-badge:active {
+    border-color: var(--accent-cyan);
+    background: var(--bg-tertiary);
+  }
+
+  .mobile-header-badge .mob-badge-sym {
+    color: var(--text-primary);
+  }
+
+  .mobile-header-badge .mob-badge-tf {
+    color: var(--accent-cyan);
+    font-size: 10px;
+  }
+
+  .mobile-header-badge .mob-badge-price {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+
+  .mobile-header-badge .mob-badge-price.up {
+    color: var(--color-up);
+  }
+
+  .mobile-header-badge .mob-badge-price.down {
+    color: var(--color-down);
+  }
+
+  /* Confluence Radar Pill on Mobile */
+  .radar-pill-btn {
+    padding: 3px 8px;
+    font-size: 10px;
+    border-radius: 12px;
+  }
+
+  .radar-pill-btn #radar-summary-text {
+    max-width: 70px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .nav-right {
+    gap: 4px;
+  }
+
+  #btn-quick-theme {
+    padding: 4px 6px;
+  }
+
+  #btn-quick-theme #lbl-current-theme {
+    display: none;
+  }
+
+  .btn-sandwich {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  .btn-sandwich span {
+    display: none;
+  }
+
+  /* ---------------- 2. Main Workspace & Grid ---------------- */
+  .main-wrapper {
+    height: calc(100vh - var(--mobile-nav-height) - var(--mobile-bar-height));
+    height: calc(100dvh - var(--mobile-nav-height) - var(--mobile-bar-height));
+    width: 100vw;
+  }
+
+  /* Left Drawing Toolbar - hidden by default, opens as floating pill bar */
+  .drawing-toolbar {
+    display: none;
+  }
+
+  .drawing-toolbar.mobile-open {
+    display: flex !important;
+    position: fixed !important;
+    top: calc(var(--mobile-nav-height) + var(--safe-top) + 6px) !important;
+    left: 8px !important;
+    right: 8px !important;
+    width: auto !important;
+    height: auto !important;
+    max-height: 240px !important;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    justify-content: center !important;
+    align-items: center !important;
+    background: rgba(18, 24, 38, 0.96) !important;
+    backdrop-filter: blur(16px) !important;
+    -webkit-backdrop-filter: blur(16px) !important;
+    border: 1px solid var(--accent-cyan) !important;
+    border-radius: 12px !important;
+    padding: 8px !important;
+    gap: 6px !important;
+    z-index: 3000 !important;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.85) !important;
+    animation: mobileDrawIn 0.2s ease-out;
+  }
+
+  @keyframes mobileDrawIn {
+    from { opacity: 0; transform: translateY(-8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .drawing-toolbar.mobile-open .draw-divider {
+    width: 1px;
+    height: 24px;
+    background-color: var(--border-color);
+  }
+
+  .drawing-toolbar.mobile-open .color-palette-group {
+    display: flex;
+    gap: 4px;
+  }
+
+  .btn-mobile-draw-close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    cursor: pointer;
+    font-size: 14px;
+    margin-left: auto;
+  }
+
+  /* Grid Layout in Mobile */
+  .charts-grid-container {
+    width: 100%;
+    height: 100%;
+  }
+
+  /* By default in mobile portrait, 1x1 full-size view */
+  .grid-layout.layout-1x1,
+  .grid-layout:not(.layout-2x2) {
+    grid-template-columns: 1fr !important;
+    grid-template-rows: 1fr !important;
+  }
+
+  .grid-layout.layout-2x2 {
+    grid-template-columns: repeat(2, 1fr) !important;
+    grid-template-rows: repeat(2, 1fr) !important;
+  }
+
+  /* Chart Header Optimizations */
+  .chart-header {
+    height: 30px;
+    padding: 0 6px;
+  }
+
+  .chart-header .exchange-badge {
+    display: none;
+  }
+
+  .chart-header .btn-icon[title*="დუბლირება"],
+  .chart-header .btn-icon[title*="წაშლა"],
+  .chart-header .btn-icon[title*="განახლება"] {
+    display: none !important;
+  }
+
+  .chart-header .price-ticker {
+    font-size: 10px;
+    gap: 2px;
+  }
+
+  .chart-header .btn-symbol {
+    font-size: 10.5px;
+    padding: 2px;
+  }
+
+  .chart-header .btn-interval {
+    font-size: 10px;
+    padding: 1px 3px;
+  }
+
+  /* Floating Indicator Pills */
+  .chart-indicators-bar {
+    top: 2px;
+    left: 4px;
+    gap: 2px;
+    opacity: 0.85; /* Keep visible on touch screens */
+  }
+
+  .ind-pill {
+    font-size: 7.5px;
+    padding: 1px 3px;
+  }
+
+  /* ---------------- 3. Mobile Bottom Bar ---------------- */
+  .mobile-bottom-bar {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: var(--mobile-bar-height);
+    background-color: var(--bg-secondary);
+    border-top: 1px solid var(--border-color);
+    z-index: 1200;
+    padding-bottom: var(--safe-bottom);
+    box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.4);
+    user-select: none;
+  }
+
+  /* Row 1: Charts Tracker & Switcher */
+  .mob-bar-row-charts {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 38px;
+    padding: 2px 6px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    gap: 4px;
+  }
+
+  .mob-btn-nav {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 30px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-size: 12px;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 0.15s ease;
+  }
+
+  .mob-btn-nav:active {
+    background: var(--accent-blue);
+    color: #fff;
+    transform: scale(0.95);
+  }
+
+  .mob-chart-pills-track {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    flex: 1;
+    padding: 2px 0;
+  }
+
+  .mob-chart-pills-track::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mob-chart-pill {
+    min-width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 0.15s ease;
+  }
+
+  .mob-chart-pill:hover {
+    color: var(--text-primary);
+    border-color: var(--accent-cyan);
+  }
+
+  .mob-chart-pill.active {
+    background: var(--accent-blue);
+    border-color: var(--accent-cyan);
+    color: #fff;
+    box-shadow: 0 0 8px rgba(0, 229, 255, 0.4);
+    font-weight: 800;
+  }
+
+  .mob-btn-layout {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 0 6px;
+    width: auto;
+    min-width: 34px;
+    color: var(--accent-cyan);
+  }
+
+  /* Row 2: Quick TF Chips & Action Shortcuts */
+  .mob-bar-row-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 44px;
+    padding: 0 8px;
+    gap: 8px;
+  }
+
+  .mob-tf-chips {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    flex: 1;
+  }
+
+  .mob-tf-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mob-tf-chip {
+    padding: 4px 7px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 5px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 0.15s ease;
+  }
+
+  .mob-tf-chip:active,
+  .mob-tf-chip.active {
+    background: var(--accent-cyan);
+    border-color: var(--accent-cyan);
+    color: #000;
+    font-weight: 700;
+  }
+
+  .mob-action-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .mob-action-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-size: 14px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .mob-action-btn:active {
+    background: var(--bg-tertiary);
+    transform: scale(0.95);
+  }
+
+  .mob-action-btn.active {
+    border-color: var(--accent-cyan);
+    color: var(--accent-cyan);
+    background: rgba(0, 229, 255, 0.1);
+  }
+
+  /* ---------------- 4. Modals & Bottom Sheets ---------------- */
+  .modal {
+    align-items: flex-end !important;
+    padding: 0 !important;
+  }
+
+  .modal-dialog,
+  .modal-dialog.modal-lg {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 85vh !important;
+    border-radius: 18px 18px 0 0 !important;
+    border-bottom: none !important;
+    margin: 0 !important;
+    padding-bottom: max(var(--safe-bottom), 12px) !important;
+    animation: mobileSheetIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  }
+
+  @keyframes mobileSheetIn {
+    from { transform: translateY(100%); }
+    to { transform: translateY(0); }
+  }
+
+  .modal-dialog::before {
+    content: "";
+    display: block;
+    width: 36px;
+    height: 4px;
+    background: rgba(255, 255, 255, 0.25);
+    border-radius: 2px;
+    margin: 8px auto 2px;
+    flex-shrink: 0;
+  }
+
+  .modal-body {
+    max-height: 65vh;
+  }
+
+  /* Sandwich Menu as Bottom Sheet */
+  .sandwich-menu.open {
+    position: fixed !important;
+    top: auto !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    max-height: 82vh !important;
+    border-radius: 18px 18px 0 0 !important;
+    border-bottom: none !important;
+    z-index: 5000 !important;
+    box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.9) !important;
+    padding: 12px 14px max(var(--safe-bottom), 16px) !important;
+    animation: mobileSheetIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  }
+
+  .sandwich-menu.open::before {
+    content: "";
+    display: block;
+    width: 36px;
+    height: 4px;
+    background: rgba(255, 255, 255, 0.25);
+    border-radius: 2px;
+    margin: 0 auto 10px;
+    flex-shrink: 0;
+  }
+
+  /* Watchlist Sidebar as Drawer */
+  .watchlist-sidebar.open {
+    position: fixed !important;
+    top: 0 !important;
+    bottom: 0 !important;
+    right: 0 !important;
+    width: 85% !important;
+    max-width: 320px !important;
+    z-index: 5000 !important;
+    box-shadow: -10px 0 40px rgba(0, 0, 0, 0.8) !important;
+  }
+
+  /* Confluence Radar Table & Cards on Mobile */
+  .confluence-summary-card {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .confluence-grid-table th,
+  .confluence-grid-table td {
+    padding: 6px 8px;
+    font-size: 11px;
+  }
+
+  /* Pine Script modal on Mobile */
+  .pine-code-area {
+    height: 220px;
+  }
+}
+
+/* ===================================================================
+   Mobile Landscape Mode (Width <= 950px, Height <= 500px)
+   =================================================================== */
+@media (max-width: 950px) and (orientation: landscape) and (max-height: 520px) {
+  :root {
+    --mobile-bar-height: 40px;
+    --mobile-nav-height: 38px;
+  }
+
+  .top-navbar {
+    height: var(--mobile-nav-height);
+  }
+
+  .mobile-bottom-bar {
+    height: var(--mobile-bar-height);
+  }
+
+  /* In landscape, merge bottom bar into a single row */
+  .mob-bar-row-charts {
+    height: var(--mobile-bar-height);
+    border-bottom: none;
+  }
+
+  .mob-bar-row-actions {
+    display: none;
+  }
+
+  .main-wrapper {
+    height: calc(100vh - var(--mobile-nav-height) - var(--mobile-bar-height));
+    height: calc(100dvh - var(--mobile-nav-height) - var(--mobile-bar-height));
+  }
+}

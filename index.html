@@ -5,16 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>16x16 Multi-Chart Pro Terminal</title>
   
+  <!-- Favicons & App Icons -->
+  <link rel="icon" href="favicon.ico" sizes="32x32">
+  <link rel="icon" type="image/svg+xml" href="icons/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16x16.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+
   <!-- PWA & Mobile Meta Tags -->
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#0b0e14">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-title" content="16x16 Pro">
 
   <!-- Stylesheets -->
   <link rel="stylesheet" href="css/app.css?v=12">
   <link rel="stylesheet" href="css/components.css?v=12">
+  <link rel="stylesheet" href="css/mobile.css?v=13">
 </head>
 <body class="theme-dark">
   <div id="app-root">
@@ -25,6 +33,13 @@
         <div class="logo-brand" title="16x16 Multi-Chart Terminal" onclick="location.reload()">
           <span>16x16</span>
           <span class="badge-tag">PRO</span>
+        </div>
+
+        <!-- Mobile Active Chart Info Badge -->
+        <div class="mobile-header-badge" id="mobile-header-badge" title="დააჭირეთ წყვილის შესაცვლელად">
+          <span class="mob-badge-sym" id="mob-hdr-sym">BTCUSDT</span>
+          <span class="mob-badge-tf" id="mob-hdr-tf">1m</span>
+          <span class="mob-badge-price" id="mob-hdr-price">--</span>
         </div>
 
         <!-- Grid Layout Switcher -->
@@ -202,6 +217,28 @@
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
               <span>Zen Mode (F11)</span>
             </button>
+
+            <!-- Mobile Only Quick Tools -->
+            <div class="sandwich-mobile-only">
+              <div class="sandwich-divider"></div>
+              <div class="sandwich-section-title">📱 მობილური ხელსაწყოები</div>
+              <button class="sandwich-item" onclick="window.app.openPineModal(); document.getElementById('sandwich-menu').classList.remove('open');">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                <span>Pine Script რედაქტორი</span>
+              </button>
+              <button class="sandwich-item" onclick="if(window.dualScreenManager) window.dualScreenManager.openModal(); document.getElementById('sandwich-menu').classList.remove('open');">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                <span>2 ეკრანის რეჟიმი</span>
+              </button>
+              <button class="sandwich-item" onclick="window.chartManager.toggleAllChartsIndicator('volume');">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="12" width="3" height="9"/><rect x="9" y="7" width="3" height="14"/><rect x="15" y="3" width="3" height="18"/><rect x="21" y="10" width="3" height="11"/></svg>
+                <span>მოცულობის (Vol) ჩართვა/გამორთვა</span>
+              </button>
+              <button class="sandwich-item" onclick="window.app.toggleCleanMode();">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <span>Clean Mode (სუფთა ჩარტი)</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -211,6 +248,7 @@
     <main class="main-wrapper">
       <!-- Left Floating / Docked Drawing Toolbar -->
       <aside id="drawing-toolbar" class="drawing-toolbar">
+        <button class="btn-mobile-draw-close" id="btn-mobile-draw-close" title="დახურვა">✕</button>
         <!-- Pointer / Cursor -->
         <button class="btn-draw-tool active" data-tool="cursor" title="კურსორი / ჩარტის გადაადგილება (V / Esc)">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 3 7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="m13 13 6 6"/></svg>
@@ -292,6 +330,38 @@
         <div id="watchlist-items" class="wl-items"></div>
       </aside>
     </main>
+
+    <!-- Mobile Bottom Navigation Bar (Visible on mobile <= 768px) -->
+    <nav id="mobile-bottom-bar" class="mobile-bottom-bar">
+      <!-- Row 1: Chart Tracker & Switcher (1-16) -->
+      <div class="mob-bar-row-charts">
+        <button id="mob-chart-prev" class="mob-btn-nav" title="წინა ჩარტი">◀</button>
+        <div id="mob-chart-pills-track" class="mob-chart-pills-track">
+          <!-- Dynamically populated with 16 pills -->
+        </div>
+        <button id="mob-chart-next" class="mob-btn-nav" title="შემდეგი ჩარტი">▶</button>
+        <button id="mob-btn-layout-toggle" class="mob-btn-nav mob-btn-layout" title="ბადის რეჟიმი (1x1 ან 2x2)">1x1</button>
+      </div>
+
+      <!-- Row 2: Quick Timeframes & Mobile Action Shortcuts -->
+      <div class="mob-bar-row-actions">
+        <div class="mob-tf-chips" id="mob-tf-chips">
+          <button class="mob-tf-chip active" data-tf="1m">1m</button>
+          <button class="mob-tf-chip" data-tf="5m">5m</button>
+          <button class="mob-tf-chip" data-tf="15m">15m</button>
+          <button class="mob-tf-chip" data-tf="1h">1h</button>
+          <button class="mob-tf-chip" data-tf="4h">4h</button>
+          <button class="mob-tf-chip" data-tf="1d">1D</button>
+        </div>
+        <div class="mob-action-group">
+          <button id="mob-btn-search" class="mob-action-btn" title="სიმბოლოს ძიება">🔍</button>
+          <button id="mob-btn-watchlist" class="mob-action-btn" title="Watchlist">📋</button>
+          <button id="mob-btn-indicators" class="mob-action-btn" title="ინდიკატორები">📊</button>
+          <button id="mob-btn-draw" class="mob-action-btn" title="სახატავი ხელსაწყოები">✏️</button>
+          <button id="mob-btn-fullscreen" class="mob-action-btn" title="სრული ეკრანი">⛶</button>
+        </div>
+      </div>
+    </nav>
 
   </div>
 
@@ -607,5 +677,6 @@
   <script src="js/drawing-engine.js?v=12"></script>
   <script src="js/chart-manager.js?v=12"></script>
   <script src="js/app.js?v=12"></script>
+  <script src="js/mobile.js?v=13"></script>
 </body>
 </html>
