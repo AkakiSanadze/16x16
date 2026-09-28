@@ -9,6 +9,7 @@ class AppController {
     this.targetChartForSearch = 0;
     this.targetChartForIndicators = 0;
     this.isZenMode = false;
+    this.watchlistApplyMode = localStorage.getItem('mc16_wl_mode') || 'active';
   }
 
   async init() {
@@ -18,7 +19,7 @@ class AppController {
     if ('caches' in window) {
       caches.keys().then((keys) => {
         keys.forEach((key) => {
-          if (key !== 'multi-chart-16x16-v21') {
+          if (key !== 'multi-chart-16x16-v22') {
             console.log('[Cache] Purging outdated cache:', key);
             caches.delete(key);
           }
@@ -27,7 +28,7 @@ class AppController {
     }
 
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=12').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=26').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
@@ -734,12 +735,10 @@ class AppController {
       row.addEventListener('click', (e) => {
         if (e.target.classList.contains('btn-apply-all')) {
           e.stopPropagation();
-          // Apply to all 16 charts
-          window.chartManager.charts.forEach((wrapper, cid) => {
-            window.chartManager.changeChartSymbol(cid, item.symbol, item.exchange.toLowerCase(), item.market.toLowerCase());
-          });
+          // Apply to all charts
+          window.chartManager.changeAllChartsSymbol(item.symbol, item.exchange.toLowerCase(), item.market.toLowerCase());
           this.closeAllModals();
-          this.showToast('სიმბოლო', `${item.symbol} გავრცელდა ყველა 16 ჩარტზე`, 'success');
+          this.showToast('სიმბოლო', `${item.symbol} გავრცელდა ყველა ჩარტზე`, 'success');
         } else {
           // Apply to active chart
           window.chartManager.changeChartSymbol(this.targetChartForSearch, item.symbol, item.exchange.toLowerCase(), item.market.toLowerCase());
@@ -891,11 +890,47 @@ class AppController {
   }
 
   /**
-   * Watchlist Sidebar
+   * Watchlist Sidebar with Multi-Mode (Single Chart vs All 16 Charts)
    */
   setupWatchlist() {
     const listEl = document.getElementById('watchlist-items');
     if (!listEl) return;
+
+    // 1. Setup Mode Toggle (1 ჩარტი vs ყველა ჩარტი)
+    const btnModeSingle = document.getElementById('wl-mode-single');
+    const btnModeAll = document.getElementById('wl-mode-all');
+
+    const updateModeUI = () => {
+      if (btnModeSingle && btnModeAll) {
+        if (this.watchlistApplyMode === 'all') {
+          btnModeAll.classList.add('active');
+          btnModeSingle.classList.remove('active');
+        } else {
+          btnModeSingle.classList.add('active');
+          btnModeAll.classList.remove('active');
+        }
+      }
+    };
+
+    if (btnModeSingle) {
+      btnModeSingle.addEventListener('click', () => {
+        this.watchlistApplyMode = 'active';
+        localStorage.setItem('mc16_wl_mode', 'active');
+        updateModeUI();
+        this.showToast('Watchlist', 'რეჟიმი: დაჭერით მხოლოდ 1 (აქტიურ) ჩარტზე გადართვა', 'info');
+      });
+    }
+
+    if (btnModeAll) {
+      btnModeAll.addEventListener('click', () => {
+        this.watchlistApplyMode = 'all';
+        localStorage.setItem('mc16_wl_mode', 'all');
+        updateModeUI();
+        this.showToast('Watchlist', 'რეჟიმი: დაჭერით ყველა 16 ჩარტზე ერთდროულად გადართვა', 'info');
+      });
+    }
+
+    updateModeUI();
 
     const defaultWatchlist = [
       { sym: 'BTCUSDT', price: '66,240', chg: '+2.8%', ex: 'binance' },
@@ -920,21 +955,51 @@ class AppController {
       const row = document.createElement('div');
       row.className = 'watchlist-item';
       row.draggable = true;
+      row.dataset.symbol = item.sym;
       const isUp = item.chg.startsWith('+');
+      const exDisplay = (item.ex || 'binance').toUpperCase();
 
       row.innerHTML = `
         <div class="wl-left">
           <span class="wl-symbol">${item.sym}</span>
+          <span class="badge wl-badge">${exDisplay}</span>
+        </div>
+        <div class="wl-actions">
+          <button class="btn-xs wl-btn-all" title="ყველა ჩარტზე გავრცელება">All</button>
         </div>
         <div class="wl-right">
-          <span class="wl-price">$${item.price}</span>
+          <span class="wl-price" id="wl-price-${item.sym}">$${item.price}</span>
           <span class="wl-change ${isUp ? 'up' : 'down'}">${item.chg}</span>
         </div>
       `;
 
-      row.addEventListener('click', () => {
-        window.chartManager.changeChartSymbol(window.chartManager.activeChartId, item.sym, item.ex || 'binance', 'spot');
-        this.showToast('Watchlist', `${item.sym} დაყენდა აქტიურ ჩარტზე`, 'info');
+      // Click on "All" button
+      const btnAll = row.querySelector('.wl-btn-all');
+      if (btnAll) {
+        btnAll.addEventListener('click', (e) => {
+          e.stopPropagation();
+          window.chartManager.changeAllChartsSymbol(item.sym, item.ex || 'binance', 'spot');
+          this.showToast('Watchlist', `${item.sym} გავრცელდა ყველა ჩარტზე`, 'success');
+        });
+      }
+
+      // Single Click on row: respects current mode (active chart vs all)
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('.wl-btn-all')) return;
+        if (this.watchlistApplyMode === 'all') {
+          window.chartManager.changeAllChartsSymbol(item.sym, item.ex || 'binance', 'spot');
+          this.showToast('Watchlist', `${item.sym} გავრცელდა ყველა ჩარტზე`, 'success');
+        } else {
+          window.chartManager.changeChartSymbol(window.chartManager.activeChartId, item.sym, item.ex || 'binance', 'spot');
+          this.showToast('Watchlist', `${item.sym} დაყენდა აქტიურ ჩარტზე`, 'info');
+        }
+      });
+
+      // Double Click on row: always applies to ALL charts (Pro shortcut)
+      row.addEventListener('dblclick', (e) => {
+        if (e.target.closest('.wl-btn-all')) return;
+        window.chartManager.changeAllChartsSymbol(item.sym, item.ex || 'binance', 'spot');
+        this.showToast('Watchlist', `${item.sym} გავრცელდა ყველა ჩარტზე`, 'success');
       });
 
       row.addEventListener('dragstart', (e) => {
@@ -952,10 +1017,40 @@ class AppController {
         const sym = e.dataTransfer.getData('text/plain');
         const chartId = parseInt(cell.dataset.chartId);
         if (sym && !isNaN(chartId)) {
-          window.chartManager.changeChartSymbol(chartId, sym, 'binance', 'spot');
+          const ex = (sym === 'VVVUSDT' || sym === 'VVV') ? 'bybit' : ((sym === 'DIEMUSDT' || sym === 'DIEM') ? 'dex' : 'binance');
+          window.chartManager.changeChartSymbol(chartId, sym, ex, 'spot');
+          this.showToast('ჩარტი ' + (chartId + 1), `${sym} დაყენდა ჩარტზე`, 'info');
         }
       });
     });
+  }
+
+  /**
+   * Update Watchlist ticker price in real-time
+   */
+  updateWatchlistTicker(symbol, price) {
+    if (!symbol || !price) return;
+    const priceEl = document.getElementById(`wl-price-${symbol}`);
+    if (!priceEl) return;
+
+    const formattedPrice = price >= 1
+      ? price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+      : price.toFixed(6);
+
+    const oldText = priceEl.textContent.replace('$', '').replace(/,/g, '');
+    const oldPrice = parseFloat(oldText);
+    const newPriceText = `$${formattedPrice}`;
+
+    if (priceEl.textContent !== newPriceText) {
+      priceEl.textContent = newPriceText;
+      if (!isNaN(oldPrice)) {
+        const isUp = price >= oldPrice;
+        priceEl.classList.remove('flash-up', 'flash-down');
+        void priceEl.offsetWidth; // Trigger reflow for animation
+        priceEl.classList.add(isUp ? 'flash-up' : 'flash-down');
+        setTimeout(() => priceEl.classList.remove('flash-up', 'flash-down'), 600);
+      }
+    }
   }
 
   closeAllModals() {
@@ -1181,10 +1276,14 @@ class AppController {
       } else if (report.consensus === 'full_bearish') {
         btnRadar.classList.add('full-bearish');
         summaryText.textContent = `⚡ ${report.indicator}: ${report.bearishCount}/${report.total} BEAR (100%) 🚨`;
+      } else if (report.bullishCount > report.bearishCount) {
+        btnRadar.classList.add('bullish');
+        summaryText.textContent = `Radar: ${report.indicator} ${report.bullishCount}/${report.total} Bull (${report.bullishPct}%)`;
+      } else if (report.bearishCount > report.bullishCount) {
+        btnRadar.classList.add('bearish');
+        summaryText.textContent = `Radar: ${report.indicator} ${report.bearishCount}/${report.total} Bear (${report.bearishPct}%)`;
       } else {
-        const topState = report.bullishCount >= report.bearishCount ? 'Bull' : 'Bear';
-        const topCount = Math.max(report.bullishCount, report.bearishCount);
-        summaryText.textContent = `Radar: ${report.indicator} ${topCount}/${report.total} ${topState}`;
+        summaryText.textContent = `Radar: ${report.indicator} Neutral (${report.total})`;
       }
     }
 

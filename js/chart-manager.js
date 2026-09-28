@@ -280,6 +280,7 @@ class ChartManager {
       },
       rightPriceScale: {
         borderColor: colors.border,
+        autoScale: true,
         scaleMargins: {
           top: 0.08,
           bottom: 0.22
@@ -547,6 +548,7 @@ class ChartManager {
   updateScaleMargins(wrapper) {
     if (this.hideAllIndicators) {
       wrapper.chart.priceScale('right').applyOptions({
+        autoScale: true,
         scaleMargins: { top: 0.05, bottom: 0.05 }
       });
       return;
@@ -578,6 +580,7 @@ class ChartManager {
 
     if (count === 0) {
       wrapper.chart.priceScale('right').applyOptions({
+        autoScale: true,
         scaleMargins: { top: 0.05, bottom: hasVol ? 0.15 : 0.05 }
       });
       if (hasVol) {
@@ -590,6 +593,7 @@ class ChartManager {
       const totalSubPanesHeight = count * subPaneHeight;
 
       wrapper.chart.priceScale('right').applyOptions({
+        autoScale: true,
         scaleMargins: { top: 0.05, bottom: totalSubPanesHeight + 0.05 }
       });
       if (hasVol) {
@@ -834,12 +838,15 @@ class ChartManager {
 
     wrapper.mainSeries.setData(displayCandles);
 
-    // Maintain uniform standard right margin offset across all charts
+    // Maintain uniform standard right margin offset across all charts & force autoscale
     try {
+      wrapper.chart.priceScale('right').applyOptions({
+        autoScale: true
+      });
       wrapper.chart.timeScale().applyOptions({
         rightOffset: this.defaultRightOffset || 12
       });
-      wrapper.chart.timeScale().resetTimeScale();
+      wrapper.chart.timeScale().fitContent();
     } catch (e) {}
 
     // Update dynamic scale margins
@@ -1103,43 +1110,47 @@ class ChartManager {
   }
 
   handleLiveCandle(wrapper, liveCandle) {
+    if (!liveCandle) return;
+    const bucketTime = DataFeedManager.getBucketTime(liveCandle.time, wrapper.config.interval);
+    let barToUpdate = {
+      ...liveCandle,
+      time: bucketTime
+    };
+
     if (!wrapper.candles || wrapper.candles.length === 0) {
-      wrapper.candles = [liveCandle];
+      wrapper.candles = [barToUpdate];
     } else {
       const last = wrapper.candles[wrapper.candles.length - 1];
-      if (last.time === liveCandle.time) {
-        if (liveCandle.isSynthetic) {
-          liveCandle = {
-            time: last.time,
-            open: last.open,
-            high: Math.max(last.high, liveCandle.high),
-            low: Math.min(last.low, liveCandle.low),
-            close: liveCandle.close,
-            volume: last.volume,
-            isSynthetic: true,
-            color: liveCandle.close >= last.open ? '#089981' : '#f23645'
-          };
-        }
-        // Update existing live bar
-        wrapper.candles[wrapper.candles.length - 1] = liveCandle;
-      } else if (liveCandle.time > last.time) {
-        // Append new bar
-        wrapper.candles.push(liveCandle);
+      if (last.time === bucketTime) {
+        last.high = Math.max(last.high, liveCandle.high);
+        last.low = Math.min(last.low, liveCandle.low);
+        last.close = liveCandle.close;
+        last.volume = (last.volume || 0) + (liveCandle.volumeDelta || 0);
+        last.color = last.close >= last.open ? '#089981' : '#f23645';
+        barToUpdate = last;
+      } else if (bucketTime > last.time) {
+        wrapper.candles.push(barToUpdate);
         if (wrapper.candles.length > 1000) wrapper.candles.shift();
+      } else {
+        return;
       }
     }
 
     // Update main series
-    wrapper.mainSeries.update(liveCandle);
+    try {
+      wrapper.mainSeries.update(barToUpdate);
+    } catch (e) {}
 
     // Update volume only if enabled and not hidden
     const hasVol = wrapper.config.indicators.some((ind) => ind.id === 'volume' && ind.enabled);
     if (hasVol && !this.hideAllIndicators) {
-      wrapper.volumeSeries.update({
-        time: liveCandle.time,
-        value: liveCandle.volume,
-        color: liveCandle.close >= liveCandle.open ? 'rgba(38, 166, 154, 0.35)' : 'rgba(239, 83, 80, 0.35)'
-      });
+      try {
+        wrapper.volumeSeries.update({
+          time: barToUpdate.time,
+          value: barToUpdate.volume || 0,
+          color: barToUpdate.close >= barToUpdate.open ? 'rgba(38, 166, 154, 0.35)' : 'rgba(239, 83, 80, 0.35)'
+        });
+      } catch (e) {}
     }
 
     // Check alerts
@@ -1147,6 +1158,11 @@ class ChartManager {
 
     // Update header ticker
     this.updateHeaderTicker(wrapper.id, liveCandle);
+
+    // Update watchlist live price if matching
+    if (window.app && window.app.updateWatchlistTicker) {
+      window.app.updateWatchlistTicker(wrapper.config.symbol, liveCandle.close);
+    }
   }
 
   updateHeaderTicker(id, candle) {
@@ -1208,6 +1224,8 @@ class ChartManager {
         const exec = window.pineEngine.execute(item.compiledScript, wrapper.candles);
         if (exec && exec.plots && exec.plots[0]) {
           item.series.setData(exec.plots[0].data);
+        } else {
+          item.series.setData([]);
         }
       }
     });
@@ -1419,23 +1437,94 @@ class ChartManager {
   }
 
   /**
-   * Change symbol for a specific chart or all
+   * Change symbol for a specific chart
    */
   async changeChartSymbol(id, symbol, exchange = 'binance', marketType = 'spot') {
     const wrapper = this.charts.get(id);
     if (!wrapper) return;
 
-    wrapper.config.symbol = symbol.toUpperCase();
-    wrapper.config.exchange = exchange;
-    wrapper.config.marketType = marketType;
+    const sym = symbol.toUpperCase().replace('/', '');
+    let targetEx = (exchange || 'binance').toLowerCase();
+    const targetMarket = (marketType || 'spot').toLowerCase();
+
+    if (sym === 'VVVUSDT' || sym === 'VVV') {
+      targetEx = 'bybit';
+    } else if (sym === 'DIEMUSDT' || sym === 'DIEM') {
+      targetEx = 'dex';
+    }
+
+    wrapper.config.symbol = sym;
+    wrapper.config.exchange = targetEx;
+    wrapper.config.marketType = targetMarket;
 
     const cell = document.getElementById(`chart-cell-${id}`);
     if (cell) {
-      cell.querySelector('.symbol-text').textContent = symbol.toUpperCase();
-      cell.querySelector('.exchange-badge').textContent = exchange.toUpperCase();
+      const symEl = cell.querySelector('.symbol-text');
+      const badgeEl = cell.querySelector('.exchange-badge');
+      if (symEl) symEl.textContent = sym;
+      if (badgeEl) badgeEl.textContent = targetEx.toUpperCase();
     }
 
     await this.loadChartData(wrapper);
+
+    try {
+      wrapper.chart.priceScale('right').applyOptions({ autoScale: true });
+      wrapper.chart.timeScale().fitContent();
+    } catch (e) {}
+
+    if (window.drawingEngine) {
+      window.drawingEngine.renderChartDrawings(wrapper);
+    }
+  }
+
+  /**
+   * Change symbol across all charts with concurrent fetching and scale synchronization
+   */
+  async changeAllChartsSymbol(symbol, exchange = 'binance', marketType = 'spot') {
+    const sym = symbol.toUpperCase().replace('/', '');
+    let targetEx = (exchange || 'binance').toLowerCase();
+    const targetMarket = (marketType || 'spot').toLowerCase();
+
+    if (sym === 'VVVUSDT' || sym === 'VVV') {
+      targetEx = 'bybit';
+    } else if (sym === 'DIEMUSDT' || sym === 'DIEM') {
+      targetEx = 'dex';
+    }
+
+    const loadPromises = [];
+    this.charts.forEach((wrapper, id) => {
+      wrapper.config.symbol = sym;
+      wrapper.config.exchange = targetEx;
+      wrapper.config.marketType = targetMarket;
+
+      const cell = document.getElementById(`chart-cell-${id}`);
+      if (cell) {
+        const symEl = cell.querySelector('.symbol-text');
+        const badgeEl = cell.querySelector('.exchange-badge');
+        if (symEl) symEl.textContent = sym;
+        if (badgeEl) badgeEl.textContent = targetEx.toUpperCase();
+      }
+
+      loadPromises.push(this.loadChartData(wrapper));
+    });
+
+    await Promise.all(loadPromises);
+
+    // After all data is loaded, ensure priceScale autoScale and fitContent are enforced
+    this.charts.forEach((wrapper) => {
+      try {
+        wrapper.chart.priceScale('right').applyOptions({ autoScale: true });
+        wrapper.chart.timeScale().fitContent();
+      } catch (e) {}
+    });
+
+    if (window.drawingEngine) {
+      window.drawingEngine.renderAllCharts();
+    }
+
+    if (window.app && window.app.saveCurrentState) {
+      window.app.saveCurrentState();
+    }
   }
 
   /**

@@ -20,9 +20,9 @@
   <meta name="apple-mobile-web-app-title" content="16x16 Pro">
 
   <!-- Stylesheets -->
-  <link rel="stylesheet" href="css/app.css?v=12">
-  <link rel="stylesheet" href="css/components.css?v=12">
-  <link rel="stylesheet" href="css/mobile.css?v=13">
+  <link rel="stylesheet" href="css/app.css?v=26">
+  <link rel="stylesheet" href="css/components.css?v=26">
+  <link rel="stylesheet" href="css/mobile.css?v=26">
 </head>
 <body class="theme-dark">
   <div id="app-root">
@@ -324,8 +324,18 @@
       <!-- Watchlist Sidebar -->
       <aside id="watchlist-sidebar" class="watchlist-sidebar">
         <div class="wl-header">
-          <span>Watchlist (Top Crypto)</span>
-          <button class="btn-icon" onclick="document.getElementById('watchlist-sidebar').classList.remove('open')">✕</button>
+          <div class="wl-header-title">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+            <span>Watchlist</span>
+          </div>
+          <button class="btn-icon" onclick="document.getElementById('watchlist-sidebar').classList.remove('open')" title="დახურვა">✕</button>
+        </div>
+        <div class="wl-mode-bar">
+          <span class="wl-mode-label">დაჭერით:</span>
+          <div class="wl-mode-toggle" id="wl-mode-toggle">
+            <button class="wl-mode-btn active" id="wl-mode-single" data-mode="active" title="დაჭერით მხოლოდ მონიშნულ (აქტიურ) ჩარტზე გადართვა">🎯 1 ჩარტი</button>
+            <button class="wl-mode-btn" id="wl-mode-all" data-mode="all" title="დაჭერით ყველა ჩარტზე ერთდროულად გავრცელება">🌐 ყველა (All)</button>
+          </div>
         </div>
         <div id="watchlist-items" class="wl-items"></div>
       </aside>
@@ -666,17 +676,17 @@
   <div id="toast-container" class="toast-container"></div>
 
   <!-- JavaScript Scripts (Local & Offline Ready) -->
-  <script src="js/vendor/lightweight-charts.standalone.production.js?v=11"></script>
-  <script src="js/storage.js?v=11"></script>
-  <script src="js/data-feed.js?v=12"></script>
-  <script src="js/indicators.js?v=11"></script>
-  <script src="js/pine-engine.js?v=11"></script>
-  <script src="js/confluence-radar.js?v=11"></script>
-  <script src="js/alerts.js?v=11"></script>
-  <script src="js/dual-screen.js?v=11"></script>
-  <script src="js/drawing-engine.js?v=12"></script>
-  <script src="js/chart-manager.js?v=12"></script>
-  <script src="js/app.js?v=12"></script>
-  <script src="js/mobile.js?v=13"></script>
+  <script src="js/vendor/lightweight-charts.standalone.production.js?v=26"></script>
+  <script src="js/storage.js?v=26"></script>
+  <script src="js/data-feed.js?v=26"></script>
+  <script src="js/indicators.js?v=26"></script>
+  <script src="js/pine-engine.js?v=26"></script>
+  <script src="js/confluence-radar.js?v=26"></script>
+  <script src="js/alerts.js?v=26"></script>
+  <script src="js/dual-screen.js?v=26"></script>
+  <script src="js/drawing-engine.js?v=26"></script>
+  <script src="js/chart-manager.js?v=26"></script>
+  <script src="js/app.js?v=26"></script>
+  <script src="js/mobile.js?v=26"></script>
 </body>
 </html>

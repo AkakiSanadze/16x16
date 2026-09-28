@@ -64,7 +64,7 @@ class DataFeedManager {
         '1s': '1', '1m': '1', '3m': '3', '5m': '5',
         '15m': '15', '30m': '30', '1h': '60', '2h': '120',
         '4h': '240', '6h': '360', '8h': '480', '12h': '720',
-        '1d': 'D', '3d': 'D', '1w': 'W', '1M': 'M'
+        '1d': 'D', '1w': 'W', '1M': 'M'
       };
       return map[interval] || '15';
     }
@@ -112,7 +112,8 @@ class DataFeedManager {
       return Math.floor(timeSec / 86400) * 86400;
     }
     if (interval === '3d' || interval === '3D') {
-      return Math.floor(timeSec / (3 * 86400)) * (3 * 86400);
+      const SHIFT = 86400; // Aligns with standard 3-day boundaries (Binance / TradingView)
+      return Math.floor((timeSec - SHIFT) / (3 * 86400)) * (3 * 86400) + SHIFT;
     }
     if (interval === '5d' || interval === '5D') {
       return Math.floor(timeSec / (5 * 86400)) * (5 * 86400);
@@ -211,17 +212,20 @@ class DataFeedManager {
     if (sym === 'DIEMUSDT' || sym === 'DIEM' || exchange === 'dex') {
       return this.fetchDiemKlines(interval, limit);
     }
-    if (sym === 'VVVUSDT' || sym === 'VVV') {
+    if (sym === 'VVVUSDT' || sym === 'VVV' || activeExchange === 'bybit') {
       activeExchange = 'bybit';
     }
 
-    // Handle synthetic / aggregated intervals for CEX pairs (5d, 2w, 3M, 6M, 1Y)
-    if (['5d', '2w', '3M', '6M', '1Y', '12M'].includes(interval)) {
-      const baseInterval = interval === '5d' ? '1d' : (interval === '2w' ? '1w' : '1M');
-      const multiplier = interval === '5d' ? 5 : (interval === '2w' ? 2 : (interval === '3M' ? 3 : (interval === '6M' ? 6 : 12)));
+    // Handle synthetic / aggregated intervals for pairs (3d, 5d, 2w, 3M, 6M, 1Y, 12M)
+    // Note: Bybit has no native 3d interval (only D, W, M), so 3d must be aggregated from 1d
+    if (['3d', '5d', '2w', '3M', '6M', '1Y', '12M'].includes(interval)) {
+      const isDailyAgg = interval === '3d' || interval === '5d';
+      const isWeeklyAgg = interval === '2w';
+      const baseInterval = isDailyAgg ? '1d' : (isWeeklyAgg ? '1w' : '1M');
+      const multiplier = interval === '3d' ? 3 : (interval === '5d' ? 5 : (interval === '2w' ? 2 : (interval === '3M' ? 3 : (interval === '6M' ? 6 : 12))));
       const fetchLimit = Math.min(1000, limit * multiplier);
 
-      const rawKlines = await this.fetchHistoricalKlines(exchange, marketType, symbol, baseInterval, fetchLimit);
+      const rawKlines = await this.fetchHistoricalKlines(activeExchange, marketType, symbol, baseInterval, fetchLimit);
       return DataFeedManager.aggregateKlines(rawKlines, interval);
     }
 
@@ -241,7 +245,8 @@ class DataFeedManager {
         const res = await fetch(url);
         if (!res.ok) {
           // If Binance fails (e.g. Bybit-only coin), try Bybit as secondary
-          const bybitRes = await fetch(`https://api.bybit.com/v5/market/kline?category=spot&symbol=${sym}&interval=${exInterval}&limit=${Math.min(limit, 200)}`);
+          const bybitInterval = this.getExchangeInterval('bybit', interval);
+          const bybitRes = await fetch(`https://api.bybit.com/v5/market/kline?category=spot&symbol=${sym}&interval=${bybitInterval}&limit=${Math.min(limit, 200)}`);
           if (bybitRes.ok) {
             const bybitJson = await bybitRes.json();
             if (bybitJson.retCode === 0 && bybitJson.result && bybitJson.result.list && bybitJson.result.list.length > 0) {
@@ -318,7 +323,7 @@ class DataFeedManager {
     } catch (err) {
       console.warn(`[DataFeed] Error fetching klines for ${exchange} ${sym} ${interval}:`, err);
       // Fallback: return mock candles if network or CORS is temporarily blocked
-      return this.generateFallbackKlines(interval, limit);
+      return this.generateFallbackKlines(interval, limit, null, sym);
     }
   }
 
@@ -604,12 +609,50 @@ class DataFeedManager {
     return () => clearInterval(timer);
   }
 
-  generateFallbackKlines(interval, limit, basePrice = 65000) {
+  /**
+   * Get known reasonable price for any symbol to prevent fallback distortions
+   */
+  getKnownPrice(symbol) {
+    const sym = (symbol || '').toUpperCase().replace('/', '');
+    const known = {
+      'BTCUSDT': 66240, 'BTC': 66240,
+      'ETHUSDT': 3480, 'ETH': 3480,
+      'SOLUSDT': 158.4, 'SOL': 158.4,
+      'BNBUSDT': 585.1, 'BNB': 585.1,
+      'XRPUSDT': 0.612, 'XRP': 0.612,
+      'DOGEUSDT': 0.128, 'DOGE': 0.128,
+      'ADAUSDT': 0.412, 'ADA': 0.412,
+      'PAXGUSDT': 4165.8, 'PAXG': 4165.8,
+      'LINKUSDT': 12.8, 'LINK': 12.8,
+      'SUIUSDT': 1.74, 'SUI': 1.74,
+      'VVVUSDT': 27.85, 'VVV': 27.85,
+      'DIEMUSDT': 1959.3, 'DIEM': 1959.3,
+      'ATOMUSDT': 1.758, 'ATOM': 1.758,
+      'NEARUSDT': 5.2, 'NEAR': 5.2,
+      'DOTUSDT': 4.15, 'DOT': 4.15,
+      'TONUSDT': 5.65, 'TON': 5.65,
+      'SHIBUSDT': 0.0000185, 'SHIB': 0.0000185,
+      'NIGHTUSDT': 0.02598, 'NIGHT': 0.02598
+    };
+    if (known[sym]) return known[sym];
+
+    if (window.chartManager) {
+      for (const w of window.chartManager.charts.values()) {
+        if (w.config && w.config.symbol === sym && w.candles && w.candles.length > 0) {
+          const c = w.candles[w.candles.length - 1].close;
+          if (c && !isNaN(c) && c > 0) return c;
+        }
+      }
+    }
+    return 100;
+  }
+
+  generateFallbackKlines(interval, limit, basePrice = null, symbol = null) {
     const candles = [];
-    let price = basePrice;
+    let price = (basePrice && !isNaN(basePrice) && basePrice > 0) ? basePrice : this.getKnownPrice(symbol);
     const nowSec = Math.floor(Date.now() / 1000);
     const stepSec = DataFeedManager.intervalToSeconds(interval);
-    const volatility = basePrice * 0.003;
+    const volatility = price * 0.003;
 
     for (let i = limit; i > 0; i--) {
       const time = nowSec - (i * stepSec);
@@ -647,8 +690,10 @@ class DataFeedManager {
       activeExchange = 'bybit';
     }
 
-    if (['5d', '2w', '3M', '6M', '1Y', '12M'].includes(interval)) {
-      const baseInterval = interval === '5d' ? '1d' : (interval === '2w' ? '1w' : '1M');
+    if (['3d', '5d', '2w', '3M', '6M', '1Y', '12M'].includes(interval)) {
+      const isDailyAgg = interval === '3d' || interval === '5d';
+      const isWeeklyAgg = interval === '2w';
+      const baseInterval = isDailyAgg ? '1d' : (isWeeklyAgg ? '1w' : '1M');
 
       const syntheticCallback = (baseCandle) => {
         const bucketTime = DataFeedManager.getBucketTime(baseCandle.time, interval);
