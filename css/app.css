@@ -583,6 +583,7 @@ html, body {
 .ind-pill.active.pill-macd { color: #00E5FF; border-color: rgba(0, 229, 255, 0.4); }
 .ind-pill.active.pill-fractal { color: #00E5FF; border-color: rgba(0, 229, 255, 0.4); }
 .ind-pill.active.pill-adptefv { color: #FF9100; border-color: rgba(255, 145, 0, 0.4); }
+.ind-pill.active.pill-picycle { color: #E040FB; border-color: rgba(224, 64, 251, 0.4); }
 
 .ind-pill.disabled {
   opacity: 0.35;

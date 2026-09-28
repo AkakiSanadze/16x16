@@ -144,6 +144,22 @@ class ConfluenceRadar {
       }
     }
 
+    if (this.targetIndicator === 'picycle') {
+      const pc = IndicatorsEngine.calculateBtcConfluencePiCycle(candles);
+      if (!pc || pc.combined.length === 0) return { state: 'neutral', score: 0, reason: 'N/A' };
+      const lastCombined = pc.combined[pc.combined.length - 1].value;
+      const lastSig = pc.signals && pc.signals.length > 0 ? pc.signals[pc.signals.length - 1] : null;
+      if (lastSig && (lastSig.type === 'LONG' || lastSig.type === 'PI_BOTTOM')) {
+        return { state: 'bullish', score: 1, reason: `PiCycle ${lastSig.type} (${lastCombined.toFixed(1)}) 🟢` };
+      } else if (lastSig && (lastSig.type === 'SHORT' || lastSig.type === 'PI_TOP')) {
+        return { state: 'bearish', score: -1, reason: `PiCycle ${lastSig.type} (${lastCombined.toFixed(1)}) 🔴` };
+      } else if (lastCombined >= 50) {
+        return { state: 'bullish', score: 1, reason: `PiCycle Confluence (${lastCombined.toFixed(1)}) >= 50 🟢` };
+      } else {
+        return { state: 'bearish', score: -1, reason: `PiCycle Confluence (${lastCombined.toFixed(1)}) < 50 🔴` };
+      }
+    }
+
     return { state: 'neutral', score: 0, reason: 'N/A' };
   }
 

@@ -386,6 +386,109 @@ hline(30, "Lower Level", color="#787B86")
 plotshape(strong_bull, title="Strong Buy", location="belowbar", color="#00E676", style="triangleup")
 plotshape(strong_bear, title="Strong Sell", location="abovebar", color="#FF1744", style="triangledown")
 `
+      },
+      {
+        id: 'pine-btc-confluence-pi',
+        name: 'BTC Confluence & Pi Cycle 2',
+        author: 'Custom',
+        code: `//@version=6
+indicator("BTC Confluence Indicator with Pi Cycle 2", overlay=false)
+
+// Visual Settings
+var grp1 = "Line Colors"
+mainLineColor = input.color(color.blue, "Main Line", group=grp1)
+obColor = input.color(color.red, "Overbought Line", group=grp1)
+osColor = input.color(color.green, "Oversold Line", group=grp1)
+signalUpColor = input.color(color.green, "Long Signal", group=grp1)
+signalDownColor = input.color(color.red, "Short Signal", group=grp1)
+piSignalColor = input.color(color.purple, "Pi Cycle Signal", group=grp1)
+
+// Line Widths
+var grp2 = "Line Widths"
+mainWidth = input.int(2, "Main Line Width", minval=1, maxval=5, group=grp2)
+levelWidth = input.int(1, "Level Lines Width", minval=1, maxval=3, group=grp2)
+
+// Historical Data Settings
+var grp3 = "Historical Data"
+useWeeklyData = input.bool(true, "Use Weekly Data for Pi Cycle", group=grp3)
+showPiCycle = input.bool(true, "Show Pi Cycle Line", group=grp3)
+
+// Technical Calculations
+timeframe_multiplier = useWeeklyData ? 7 : 1
+price = close
+
+// Core indicators calculation
+rsi = ta.rsi(price, 14)
+[macdLine, signalLine, hist] = ta.macd(price, 12, 26, 9)
+macdNorm = (macdLine - signalLine) / price * 1000 + 50
+stoch = ta.stoch(price, high, low, 14)
+stochRsi = ta.stoch(price, price, price, 14)
+[diplus, diminus, adx] = ta.dmi(14, 1)
+dmiNorm = (diplus - diminus + 100) / 2
+
+// KDJ
+kdjK = ta.sma(stoch, 9)
+kdjD = ta.sma(kdjK, 3)
+kdjJ = 3 * kdjK - 2 * kdjD
+kdjNorm = (kdjJ + 100) / 2
+
+// A/D
+ad = ta.accdist
+adMin = ta.lowest(ad, 14)
+adMax = ta.highest(ad, 14)
+adNorm = adMax != adMin ? (ad - adMin) / (adMax - adMin) * 100 : 50
+
+// Pi Cycle calculations
+ma350 = ta.sma(price, 350 / timeframe_multiplier)
+ma111 = ta.sma(price, 111 / timeframe_multiplier)
+piRatio = ma111 / ma350
+piNormalized = (piRatio - 0.9) * 100
+
+// Signal detection
+piTopSignal = ta.crossover(ma111, ma350)
+piBottomSignal = ta.crossunder(ma111, ma350)
+
+// Combined value calculation
+baseValue = (rsi * 0.15 + 
+             macdNorm * 0.15 + 
+             stoch * 0.15 + 
+             stochRsi * 0.15 + 
+             dmiNorm * 0.15 + 
+             kdjNorm * 0.15 +
+             adNorm * 0.10)
+
+combinedValue = baseValue * 0.8 + piNormalized * 0.2
+
+// Risk management calculations
+riskScore = math.max(combinedValue, (piRatio - 1) * 200)
+positionSize = piTopSignal ? 20 : math.max(20, 100 - math.max(0, riskScore - 70) * 2)
+
+// Plotting
+plot(combinedValue, "Combined", color=mainLineColor, linewidth=mainWidth)
+hline(80, "Overbought", color=obColor, linestyle=hline.style_dashed, linewidth=levelWidth)
+hline(20, "Oversold", color=osColor, linestyle=hline.style_dashed, linewidth=levelWidth)
+
+// Pi Cycle visualization
+plot(showPiCycle ? piNormalized : na, "Pi Cycle", color=piSignalColor, linewidth=1)
+
+// Plot all signals without conditional statements
+plotshape(piTopSignal, "Pi Top", shape.triangledown, location.top, 
+          color.new(color.red, 0), size=size.small)
+plotshape(piBottomSignal, "Pi Bottom", shape.triangleup, location.bottom, 
+          color.new(color.green, 0), size=size.small)
+
+// Position size visualization
+plot(positionSize, "Position Size", color=color.yellow, linewidth=1, style=plot.style_circles)
+
+// Trading signals
+longSignal = ta.crossover(combinedValue, 20) and not piTopSignal
+shortSignal = ta.crossunder(combinedValue, 80) or piTopSignal
+
+plotshape(longSignal, "Long", shape.triangleup, location.bottom, 
+          color.new(signalUpColor, math.round(100 - positionSize)), size=size.small)
+plotshape(shortSignal, "Short", shape.triangledown, location.top, 
+          color.new(signalDownColor, math.round(100 - positionSize)), size=size.small)
+`
       }
     ];
   }

@@ -438,6 +438,30 @@ class ChartManager {
       borderColor: colors.border
     });
 
+    // 10. BTC Confluence & Pi Cycle 2 (Combined, Pi Cycle, and Position Sizing)
+    const picycleCombinedSeries = chart.addLineSeries({
+      color: '#2962FF',
+      lineWidth: 2,
+      priceScaleId: 'picycle_scale',
+      priceLineVisible: false
+    });
+    const picyclePiSeries = chart.addLineSeries({
+      color: '#E040FB',
+      lineWidth: 1.5,
+      priceScaleId: 'picycle_scale',
+      priceLineVisible: false
+    });
+    const picyclePosSeries = chart.addLineSeries({
+      color: '#FFD600',
+      lineWidth: 1,
+      lineStyle: 2,
+      priceScaleId: 'picycle_scale',
+      priceLineVisible: false
+    });
+    chart.priceScale('picycle_scale').applyOptions({
+      borderColor: colors.border
+    });
+
     const wrapper = {
       id,
       config,
@@ -451,6 +475,7 @@ class ChartManager {
       macdSeries: { line: macdLineSeries, signal: macdSignalSeries, hist: macdHistSeries },
       fractalSeries,
       adptefvSeries: { composite: adptefvCompSeries, energy: adptefvEnergySeries },
+      picycleSeries: { combined: picycleCombinedSeries, piCycle: picyclePiSeries, posSize: picyclePosSeries },
       customPineSeries: [],
       horizontalLines: [],
       candles: [],
@@ -532,6 +557,9 @@ class ChartManager {
     if (wrapper.config.indicators.some((ind) => ind.id === 'adptefv' && ind.enabled)) {
       activeSubPanes.push('adptefv_scale');
     }
+    if (wrapper.config.indicators.some((ind) => ind.id === 'picycle' && ind.enabled)) {
+      activeSubPanes.push('picycle_scale');
+    }
 
     const count = activeSubPanes.length;
 
@@ -588,7 +616,8 @@ class ChartManager {
       { id: 'stochrsi', label: 'StochRSI', class: 'pill-stochrsi' },
       { id: 'macd', label: 'MACD', class: 'pill-macd' },
       { id: 'fractal', label: 'Fractal', class: 'pill-fractal' },
-      { id: 'adptefv', label: 'AdaptEFV', class: 'pill-adptefv' }
+      { id: 'adptefv', label: 'AdaptEFV', class: 'pill-adptefv' },
+      { id: 'picycle', label: 'PiCycle', class: 'pill-picycle' }
     ];
 
     bar.innerHTML = items.map((item) => {
@@ -639,7 +668,8 @@ class ChartManager {
       stochrsi: 'Stochastic RSI (14, 14, 3, 3)',
       macd: 'MACD (12,26,9)',
       fractal: 'Fractal Harmonic',
-      adptefv: 'Adaptive EFV (AdaptEFV)'
+      adptefv: 'Adaptive EFV (AdaptEFV)',
+      picycle: 'BTC Confluence & Pi Cycle 2'
     };
     const title = labels[indId] || indId;
     if (window.showToast) {
@@ -681,7 +711,8 @@ class ChartManager {
       stochrsi: 'Stochastic RSI',
       macd: 'MACD',
       fractal: 'Fractal Harmonic',
-      adptefv: 'Adaptive EFV'
+      adptefv: 'Adaptive EFV',
+      picycle: 'BTC Confluence & Pi Cycle 2'
     };
     const title = labels[indId] || indId;
     if (window.showToast) {
@@ -903,6 +934,24 @@ class ChartManager {
         wrapper.adptefvSeries.energy.setData([]);
       }
 
+      // 8. BTC Confluence & Pi Cycle 2
+      const hasPiCycle = wrapper.config.indicators.some((ind) => ind.id === 'picycle' && ind.enabled);
+      wrapper.picycleSeries.combined.applyOptions({ visible: hasPiCycle });
+      wrapper.picycleSeries.piCycle.applyOptions({ visible: hasPiCycle });
+      wrapper.picycleSeries.posSize.applyOptions({ visible: hasPiCycle });
+      let piSignals = [];
+      if (hasPiCycle) {
+        const pc = IndicatorsEngine.calculateBtcConfluencePiCycle(candles);
+        wrapper.picycleSeries.combined.setData(pc.combined);
+        wrapper.picycleSeries.piCycle.setData(pc.piCycle);
+        wrapper.picycleSeries.posSize.setData(pc.positionSize);
+        piSignals = pc.signals || [];
+      } else {
+        wrapper.picycleSeries.combined.setData([]);
+        wrapper.picycleSeries.piCycle.setData([]);
+        wrapper.picycleSeries.posSize.setData([]);
+      }
+
       // Markers for signals on main series
       const markers = [];
       if (hasFractal) {
@@ -929,6 +978,39 @@ class ChartManager {
           });
         });
       }
+      if (hasPiCycle) {
+        piSignals.forEach((s) => {
+          let pos = 'belowBar', color = '#00E676', shape = 'arrowUp', text = 'Pi Long';
+          if (s.type === 'LONG') {
+            pos = 'belowBar';
+            color = '#00E676';
+            shape = 'arrowUp';
+            text = `Long (${s.size}%)`;
+          } else if (s.type === 'SHORT') {
+            pos = 'aboveBar';
+            color = '#FF1744';
+            shape = 'arrowDown';
+            text = `Short (${s.size}%)`;
+          } else if (s.type === 'PI_TOP') {
+            pos = 'aboveBar';
+            color = '#E040FB';
+            shape = 'circle';
+            text = '🔥 PI CYCLE TOP';
+          } else if (s.type === 'PI_BOTTOM') {
+            pos = 'belowBar';
+            color = '#00E5FF';
+            shape = 'circle';
+            text = '🟢 PI CYCLE BOTTOM';
+          }
+          markers.push({
+            time: s.time,
+            position: pos,
+            color: color,
+            shape: shape,
+            text: text
+          });
+        });
+      }
       if (markers.length > 0) {
         markers.sort((a, b) => a.time - b.time);
         wrapper.mainSeries.setMarkers(markers);
@@ -936,7 +1018,7 @@ class ChartManager {
         wrapper.mainSeries.setMarkers([]);
       }
 
-      // 8. Custom Pine Script Indicators
+      // 9. Custom Pine Script Indicators
       this.reapplyCustomPineScripts(wrapper);
     } else {
       // Clear and hide all indicators in Clean Mode
@@ -972,6 +1054,12 @@ class ChartManager {
       wrapper.adptefvSeries.energy.applyOptions({ visible: false });
       wrapper.adptefvSeries.composite.setData([]);
       wrapper.adptefvSeries.energy.setData([]);
+      wrapper.picycleSeries.combined.applyOptions({ visible: false });
+      wrapper.picycleSeries.piCycle.applyOptions({ visible: false });
+      wrapper.picycleSeries.posSize.applyOptions({ visible: false });
+      wrapper.picycleSeries.combined.setData([]);
+      wrapper.picycleSeries.piCycle.setData([]);
+      wrapper.picycleSeries.posSize.setData([]);
       wrapper.mainSeries.setMarkers([]);
     }
 
@@ -1424,6 +1512,7 @@ class ChartManager {
           wrapper.chart.priceScale('stochrsi_scale').applyOptions({ borderColor: colors.border });
           wrapper.chart.priceScale('fractal_scale').applyOptions({ borderColor: colors.border });
           wrapper.chart.priceScale('adptefv_scale').applyOptions({ borderColor: colors.border });
+          wrapper.chart.priceScale('picycle_scale').applyOptions({ borderColor: colors.border });
         } catch (e) {}
       }
     });

@@ -10,15 +10,20 @@
 const PineRuntime = {
   sma(series, period) {
     const result = new Array(series.length).fill(NaN);
-    let sum = 0;
+    if (!series || series.length < period) return result;
+    let firstValid = -1;
     for (let i = 0; i < series.length; i++) {
-      sum += series[i];
-      if (i >= period) {
-        sum -= series[i - period];
-      }
-      if (i >= period - 1) {
-        result[i] = sum / period;
-      }
+      if (!isNaN(series[i])) { firstValid = i; break; }
+    }
+    if (firstValid === -1 || series.length - firstValid < period) return result;
+
+    let sum = 0;
+    for (let i = firstValid; i < firstValid + period; i++) sum += series[i];
+    result[firstValid + period - 1] = sum / period;
+
+    for (let i = firstValid + period; i < series.length; i++) {
+      sum += series[i] - series[i - period];
+      result[i] = sum / period;
     }
     return result;
   },
@@ -26,13 +31,19 @@ const PineRuntime = {
   ema(series, period) {
     const result = new Array(series.length).fill(NaN);
     if (!series || series.length < period) return result;
+    let firstValid = -1;
+    for (let i = 0; i < series.length; i++) {
+      if (!isNaN(series[i])) { firstValid = i; break; }
+    }
+    if (firstValid === -1 || series.length - firstValid < period) return result;
+
     const k = 2 / (period + 1);
     let sum = 0;
-    for (let i = 0; i < period; i++) sum += series[i];
+    for (let i = firstValid; i < firstValid + period; i++) sum += series[i];
     let ema = sum / period;
-    result[period - 1] = ema;
+    result[firstValid + period - 1] = ema;
 
-    for (let i = period; i < series.length; i++) {
+    for (let i = firstValid + period; i < series.length; i++) {
       ema = series[i] * k + ema * (1 - k);
       result[i] = ema;
     }
@@ -187,6 +198,35 @@ const PineRuntime = {
     return this.rsi(hlc3, period);
   },
 
+  macd(source, fast = 12, slow = 26, signal = 9) {
+    const fastEma = this.ema(source, fast);
+    const slowEma = this.ema(source, slow);
+    const macdLine = fastEma.map((f, i) => f - slowEma[i]);
+    const signalLine = this.ema(macdLine, signal);
+    const hist = macdLine.map((m, i) => m - signalLine[i]);
+    return [macdLine, signalLine, hist];
+  },
+
+  dmi(candles, len = 14, smooth = 1) {
+    const list = IndicatorsEngine.calculateDMI(candles, len);
+    const diplus = new Array(candles.length).fill(NaN);
+    const diminus = new Array(candles.length).fill(NaN);
+    const adx = new Array(candles.length).fill(NaN);
+    list.forEach((item) => {
+      const idx = candles.findIndex((c) => c.time === item.time);
+      if (idx !== -1) {
+        diplus[idx] = item.plusDI;
+        diminus[idx] = item.minusDI;
+        adx[idx] = item.dmiNorm;
+      }
+    });
+    return [diplus, diminus, adx];
+  },
+
+  accdist(candles) {
+    return IndicatorsEngine.calculateAccDist(candles).map((x) => x.value);
+  },
+
   cross(s1, s2) {
     const r1 = this.crossover(s1, s2);
     const r2 = this.crossunder(s1, s2);
@@ -206,10 +246,6 @@ class PineEngine {
     const lines = pineCode.split('\n');
     let title = 'Custom Pine Indicator';
     let overlay = true;
-    const inputs = [];
-    const plots = [];
-    const shapes = [];
-    const hlines = [];
 
     // 1. Parse header indicator(...)
     for (const line of lines) {
@@ -225,7 +261,30 @@ class PineEngine {
       }
     }
 
-    // 2. Build JavaScript code from Pine Script
+    // 2. Pre-process: join statements that span multiple lines (unbalanced parentheses or ending with comma)
+    const joinedLines = [];
+    let buffer = '';
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('//@')) continue;
+      if (buffer) {
+        buffer += ' ' + trimmed;
+      } else {
+        buffer = trimmed;
+      }
+      let openCount = 0;
+      for (const ch of buffer) {
+        if (ch === '(' || ch === '[') openCount++;
+        else if (ch === ')' || ch === ']') openCount--;
+      }
+      if (openCount <= 0 && !buffer.endsWith(',')) {
+        joinedLines.push(buffer);
+        buffer = '';
+      }
+    }
+    if (buffer) joinedLines.push(buffer);
+
+    // 3. Build JavaScript code from Pine Script
     let jsCode = `
       const n = candles.length;
       const open = candles.map(c => c.open);
@@ -247,7 +306,7 @@ class PineEngine {
         let linewidth = 2;
         if (typeof options === "string") {
           title = options;
-        } else if (typeof options === "object") {
+        } else if (typeof options === "object" && options !== null) {
           title = options.title || options.arg || title;
           color = options.color || color;
           linewidth = options.linewidth || linewidth;
@@ -260,7 +319,7 @@ class PineEngine {
         let color = "#00E676";
         let style = "triangleup";
         let location = "belowbar";
-        if (typeof options === "object") {
+        if (typeof options === "object" && options !== null) {
           title = options.title || options.arg || title;
           color = options.color || color;
           style = options.style || style;
@@ -274,7 +333,7 @@ class PineEngine {
         let color = "#787B86";
         if (typeof options === "string") {
           title = options;
-        } else if (typeof options === "object") {
+        } else if (typeof options === "object" && options !== null) {
           title = options.title || options.arg || title;
           color = options.color || color;
         }
@@ -284,15 +343,24 @@ class PineEngine {
       function input(defVal, title = "") {
         return defVal;
       }
+      input.int = (d) => d;
+      input.float = (d) => d;
+      input.source = (d) => d;
+      input.color = (d) => d;
+      input.bool = (d) => d;
+      input.string = (d) => d;
       const input_int = (d) => d;
       const input_float = (d) => d;
       const input_source = (d) => d;
       const input_color = (d) => d;
+      const input_bool = (d) => d;
+      const input_string = (d) => d;
       const na = NaN;
       const nz = (x, y = 0) => (x === undefined || x === null || isNaN(x) ? y : x);
       const alertcondition = () => {};
       const bgcolor = () => {};
       const bar_index = candles.map((_, i) => i);
+      const accdist = IndicatorsEngine.calculateAccDist(candles).map(x => x.value);
       const color = {
         red: '#FF5252',
         green: '#4CAF50',
@@ -304,6 +372,25 @@ class PineEngine {
         yellow: '#FFEB3B',
         gray: '#787B86',
         new: (c, t) => c
+      };
+      const shape = {
+        triangleup: 'triangleup',
+        triangledown: 'triangledown',
+        cross: 'cross',
+        circle: 'circle'
+      };
+      const location = {
+        top: 'abovebar',
+        bottom: 'belowbar',
+        abovebar: 'abovebar',
+        belowbar: 'belowbar'
+      };
+      const size = {
+        small: 'small',
+        normal: 'normal',
+        large: 'large',
+        tiny: 'tiny',
+        huge: 'huge'
       };
       const math = {
         abs: Math.abs,
@@ -330,23 +417,25 @@ class PineEngine {
     \n`;
 
     const bodyLines = [];
-    for (let rawLine of lines) {
-      let l = rawLine.trim();
-      // Skip empty and comments
-      if (!l || l.startsWith('//') || l.startsWith('//@')) continue;
+    for (let l of joinedLines) {
       if (l.startsWith('indicator(') || l.startsWith('study(')) continue;
 
       // Transform plot, plotshape, hline keyword args into option objects
       l = l.replace(/\b(plot|plotshape|hline)\s*\((.+)\)$/, (match, fnName, argsStr) => {
         const parts = [];
         let cur = '', inQuote = false, qChar = '';
+        let parenDepth = 0;
         for (let i = 0; i < argsStr.length; i++) {
           const ch = argsStr[i];
           if ((ch === '"' || ch === "'") && argsStr[i - 1] !== '\\') {
             if (!inQuote) { inQuote = true; qChar = ch; }
             else if (qChar === ch) { inQuote = false; }
           }
-          if (ch === ',' && !inQuote) {
+          if (!inQuote) {
+            if (ch === '(' || ch === '[') parenDepth++;
+            else if (ch === ')' || ch === ']') parenDepth--;
+          }
+          if (ch === ',' && !inQuote && parenDepth === 0) {
             parts.push(cur.trim());
             cur = '';
           } else {
@@ -366,7 +455,11 @@ class PineEngine {
             const v = r.slice(eqIdx + 1).trim();
             opts.push(`${k}: ${v}`);
           } else {
-            opts.push(`title: ${r}`);
+            if (r.startsWith('"') || r.startsWith("'")) opts.push(`title: ${r}`);
+            else if (r.includes('shape.')) opts.push(`style: ${r}`);
+            else if (r.includes('location.')) opts.push(`location: ${r}`);
+            else if (r.includes('color.') || r.toLowerCase().includes('color')) opts.push(`color: ${r}`);
+            else opts.push(`title: ${r}`);
           }
         });
         return `${fnName}(${firstArg}, { ${opts.join(', ')} })`;
@@ -381,11 +474,24 @@ class PineEngine {
       l = l.replace(/input\.int\s*\(/g, 'input_int(')
            .replace(/input\.float\s*\(/g, 'input_float(')
            .replace(/input\.source\s*\(/g, 'input_source(')
-           .replace(/input\.color\s*\(/g, 'input_color(');
+           .replace(/input\.color\s*\(/g, 'input_color(')
+           .replace(/input\.bool\s*\(/g, 'input_bool(')
+           .replace(/input\.string\s*\(/g, 'input_string(');
 
       // Handle atr with candles parameter
       l = l.replace(/\bta\.atr\s*\(/g, 'PineRuntime.atr(candles, ')
            .replace(/(?<!\.)\batr\s*\(/g, 'PineRuntime.atr(candles, ');
+
+      // Handle dmi with candles parameter
+      l = l.replace(/\bta\.dmi\s*\(/g, 'PineRuntime.dmi(candles, ')
+           .replace(/(?<!\.)\bdmi\s*\(/g, 'PineRuntime.dmi(candles, ');
+
+      // Handle accdist
+      l = l.replace(/\bta\.accdist\b/g, 'accdist');
+
+      // Replace styles
+      l = l.replace(/\bhline\.style_([a-zA-Z0-9_]+)\b/g, '"$1"')
+           .replace(/\bplot\.style_([a-zA-Z0-9_]+)\b/g, '"$1"');
 
       // Replace ta. methods
       l = l.replace(/\bta\.([a-zA-Z0-9_]+)\s*\(/g, 'PineRuntime.$1(');
@@ -396,8 +502,8 @@ class PineEngine {
       // Handle reassignments `:=` to `=`
       l = l.replace(/:\=/g, '=');
 
-      // If line is assignment like `varName = ...`, declare with `let ` if not already declared
-      if (/^[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*/.test(l) && !l.startsWith('var ') && !l.startsWith('let ') && !l.startsWith('const ')) {
+      // If line is assignment like `varName = ...` or `[a, b] = ...`, declare with `let ` if not already declared
+      if ((/^[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*/.test(l) || /^\[[^\]]+\]\s*=\s*/.test(l)) && !l.startsWith('var ') && !l.startsWith('let ') && !l.startsWith('const ')) {
         l = 'let ' + l;
       }
 

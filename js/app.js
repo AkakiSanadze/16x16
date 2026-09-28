@@ -557,6 +557,7 @@ class AppController {
     const hasMACD = wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled);
     const hasFractal = wrapper.config.indicators.some((ind) => ind.id === 'fractal' && ind.enabled);
     const hasAdaptEFV = wrapper.config.indicators.some((ind) => ind.id === 'adptefv' && ind.enabled);
+    const hasPiCycle = wrapper.config.indicators.some((ind) => ind.id === 'picycle' && ind.enabled);
     const hasVol = wrapper.config.indicators.some((ind) => ind.id === 'volume' && ind.enabled);
 
     document.getElementById('ind-bb-chk').checked = hasBB;
@@ -570,6 +571,8 @@ class AppController {
     if (fractalChk) fractalChk.checked = hasFractal;
     const adptefvChk = document.getElementById('ind-adptefv-chk');
     if (adptefvChk) adptefvChk.checked = hasAdaptEFV;
+    const picycleChk = document.getElementById('ind-picycle-chk');
+    if (picycleChk) picycleChk.checked = hasPiCycle;
     document.getElementById('ind-vol-chk').checked = hasVol;
 
     modal.classList.add('open');
@@ -583,6 +586,7 @@ class AppController {
     const hasMACD = document.getElementById('ind-macd-chk').checked;
     const hasFractal = document.getElementById('ind-fractal-chk')?.checked || false;
     const hasAdaptEFV = document.getElementById('ind-adptefv-chk')?.checked || false;
+    const hasPiCycle = document.getElementById('ind-picycle-chk')?.checked || false;
     const hasVol = document.getElementById('ind-vol-chk').checked;
 
     const newIndicators = [
@@ -593,6 +597,7 @@ class AppController {
       { id: 'macd', enabled: hasMACD, params: { fast: 12, slow: 26, signal: 9 } },
       { id: 'fractal', enabled: hasFractal, params: {} },
       { id: 'adptefv', enabled: hasAdaptEFV, params: {} },
+      { id: 'picycle', enabled: hasPiCycle, params: {} },
       { id: 'volume', enabled: hasVol, params: {} }
     ];
 

@@ -638,6 +638,231 @@ class IndicatorsEngine {
 
     return { composite, energy, normFreq, vib, signals };
   }
+
+  /**
+   * Directional Movement Index (DMI / +DI / -DI / dmiNorm)
+   */
+  static calculateDMI(candles, period = 14) {
+    if (!candles || candles.length < period + 1) return [];
+
+    const tr = [], plusDM = [], minusDM = [];
+    for (let i = 0; i < candles.length; i++) {
+      if (i === 0) {
+        tr.push(candles[i].high - candles[i].low);
+        plusDM.push(0);
+        minusDM.push(0);
+      } else {
+        const c = candles[i], p = candles[i - 1];
+        const hl = c.high - c.low;
+        const hc = Math.abs(c.high - p.close);
+        const lc = Math.abs(c.low - p.close);
+        tr.push(Math.max(hl, hc, lc));
+
+        const up = c.high - p.high;
+        const down = p.low - c.low;
+        plusDM.push((up > down && up > 0) ? up : 0);
+        minusDM.push((down > up && down > 0) ? down : 0);
+      }
+    }
+
+    let sTR = 0, sPlus = 0, sMinus = 0;
+    for (let i = 0; i < period; i++) {
+      sTR += tr[i]; sPlus += plusDM[i]; sMinus += minusDM[i];
+    }
+    sTR /= period; sPlus /= period; sMinus /= period;
+
+    const result = [];
+    for (let i = period; i < candles.length; i++) {
+      sTR = (sTR * (period - 1) + tr[i]) / period;
+      sPlus = (sPlus * (period - 1) + plusDM[i]) / period;
+      sMinus = (sMinus * (period - 1) + minusDM[i]) / period;
+
+      const plusDI = sTR === 0 ? 0 : (sPlus / sTR) * 100;
+      const minusDI = sTR === 0 ? 0 : (sMinus / sTR) * 100;
+      const dmiNorm = (plusDI - minusDI + 100) / 2;
+      result.push({ time: candles[i].time, plusDI, minusDI, dmiNorm });
+    }
+    return result;
+  }
+
+  /**
+   * Accumulation / Distribution Line (A/D)
+   */
+  static calculateAccDist(candles) {
+    if (!candles || candles.length === 0) return [];
+    let ad = 0;
+    const adValues = [];
+    for (let i = 0; i < candles.length; i++) {
+      const c = candles[i];
+      const range = c.high - c.low;
+      const mfm = range === 0 ? 0 : ((c.close - c.low) - (c.high - c.close)) / range;
+      ad += mfm * (c.volume || 1);
+      adValues.push({ time: c.time, value: ad });
+    }
+    return adValues;
+  }
+
+  /**
+   * BTC Confluence Indicator with Pi Cycle 2
+   */
+  static calculateBtcConfluencePiCycle(candles, params = {}) {
+    if (!candles || candles.length < 50) {
+      return { combined: [], piCycle: [], positionSize: [], signals: [] };
+    }
+
+    const useWeeklyData = params.useWeeklyData !== undefined ? params.useWeeklyData : true;
+    const timeframeMultiplier = useWeeklyData ? 7 : 1;
+
+    // 1. RSI (14)
+    const rsiList = this.calculateRSI(candles, 14, 'close');
+    const rsiMap = new Map(rsiList.map((x) => [x.time, x.value]));
+
+    // 2. MACD (12, 26, 9)
+    const macdResult = this.calculateMACD(candles, 12, 26, 9);
+    const macdMap = new Map(macdResult.macd.map((x) => [x.time, x.value]));
+    const sigMap = new Map(macdResult.signal.map((x) => [x.time, x.value]));
+
+    // 3. Stoch (14)
+    const stochResult = this.calculateStochastic(candles, 14, 1, 1);
+    const stochMap = new Map(stochResult.k.map((x) => [x.time, x.value]));
+
+    // 4. StochRSI on price
+    const closes = candles.map((c) => c.close);
+    const stochRsiMap = new Map();
+    for (let i = 13; i < candles.length; i++) {
+      let hh = -Infinity, ll = Infinity;
+      for (let j = 0; j < 14; j++) {
+        if (closes[i - j] > hh) hh = closes[i - j];
+        if (closes[i - j] < ll) ll = closes[i - j];
+      }
+      const diff = hh - ll;
+      const val = diff === 0 ? 50 : ((closes[i] - ll) / diff) * 100;
+      stochRsiMap.set(candles[i].time, val);
+    }
+
+    // 5. DMI (14)
+    const dmiList = this.calculateDMI(candles, 14);
+    const dmiMap = new Map(dmiList.map((x) => [x.time, x.dmiNorm]));
+
+    // 6. KDJ
+    const kdjNormMap = new Map();
+    const stochValues = stochResult.k;
+    for (let i = 11; i < stochValues.length; i++) {
+      let sumK = 0;
+      for (let j = 0; j < 9; j++) sumK += stochValues[i - j].value;
+      const kVal = sumK / 9;
+
+      let sumPrevK = 0;
+      for (let j = 1; j <= 9; j++) sumPrevK += stochValues[i - j].value;
+      const prevK = sumPrevK / 9;
+
+      let sumPrev2K = 0;
+      for (let j = 2; j <= 10; j++) sumPrev2K += stochValues[i - j].value;
+      const prev2K = sumPrev2K / 9;
+
+      const dVal = (kVal + prevK + prev2K) / 3;
+      const jVal = 3 * kVal - 2 * dVal;
+      const norm = Math.max(0, Math.min(100, (jVal + 100) / 2));
+      kdjNormMap.set(stochValues[i].time, norm);
+    }
+
+    // 7. A/D
+    const adList = this.calculateAccDist(candles);
+    const adNormMap = new Map();
+    for (let i = 13; i < adList.length; i++) {
+      let minA = Infinity, maxA = -Infinity;
+      for (let j = 0; j < 14; j++) {
+        const v = adList[i - j].value;
+        if (v < minA) minA = v;
+        if (v > maxA) maxA = v;
+      }
+      const diff = maxA - minA;
+      const norm = diff === 0 ? 50 : ((adList[i].value - minA) / diff) * 100;
+      adNormMap.set(adList[i].time, Math.max(0, Math.min(100, norm)));
+    }
+
+    // 8. Pi Cycle calculations
+    const p350 = Math.max(10, Math.round(350 / timeframeMultiplier));
+    const p111 = Math.max(5, Math.round(111 / timeframeMultiplier));
+    const ma350List = this.calculateSMA(candles, p350, 'close');
+    const ma111List = this.calculateSMA(candles, p111, 'close');
+    const ma350Map = new Map(ma350List.map((x) => [x.time, x.value]));
+    const ma111Map = new Map(ma111List.map((x) => [x.time, x.value]));
+
+    const combined = [];
+    const piCycle = [];
+    const positionSize = [];
+    const signals = [];
+
+    let prevMa111 = null, prevMa350 = null;
+    let prevCombined = 50;
+
+    const startIdx = Math.max(p350, 30);
+    for (let i = startIdx; i < candles.length; i++) {
+      const c = candles[i];
+      const time = c.time;
+
+      const r = rsiMap.get(time) ?? 50;
+      const m = macdMap.get(time) ?? 0;
+      const s = sigMap.get(time) ?? 0;
+      const macdNorm = ((m - s) / c.close) * 1000 + 50;
+      const st = stochMap.get(time) ?? 50;
+      const sr = stochRsiMap.get(time) ?? 50;
+      const dm = dmiMap.get(time) ?? 50;
+      const kj = kdjNormMap.get(time) ?? 50;
+      const ad = adNormMap.get(time) ?? 50;
+
+      const baseValue = (r * 0.15 +
+                         macdNorm * 0.15 +
+                         st * 0.15 +
+                         sr * 0.15 +
+                         dm * 0.15 +
+                         kj * 0.15 +
+                         ad * 0.10);
+
+      const m111 = ma111Map.get(time) || c.close;
+      const m350 = ma350Map.get(time) || c.close;
+      const piRatio = m350 === 0 ? 1 : m111 / m350;
+      const piNormalized = (piRatio - 0.9) * 100;
+
+      const compVal = Math.max(0, Math.min(100, baseValue * 0.8 + piNormalized * 0.2));
+      combined.push({ time, value: compVal });
+      piCycle.push({ time, value: piNormalized });
+
+      const riskScore = Math.max(compVal, (piRatio - 1) * 200);
+
+      // Pi Cycle cross signals
+      let piTop = false, piBottom = false;
+      if (prevMa111 !== null && prevMa350 !== null) {
+        piTop = prevMa111 <= prevMa350 && m111 > m350;
+        piBottom = prevMa111 >= prevMa350 && m111 < m350;
+      }
+
+      const posSize = piTop ? 20 : Math.max(20, Math.min(100, 100 - Math.max(0, riskScore - 70) * 2));
+      positionSize.push({ time, value: posSize });
+
+      const longSignal = (prevCombined <= 20 && compVal > 20) && !piTop;
+      const shortSignal = (prevCombined >= 80 && compVal < 80) || piTop;
+
+      if (piTop) {
+        signals.push({ time, type: 'PI_TOP', value: compVal, price: c.close });
+      } else if (piBottom) {
+        signals.push({ time, type: 'PI_BOTTOM', value: compVal, price: c.close });
+      }
+
+      if (longSignal) {
+        signals.push({ time, type: 'LONG', value: compVal, price: c.close, size: posSize });
+      } else if (shortSignal) {
+        signals.push({ time, type: 'SHORT', value: compVal, price: c.close, size: posSize });
+      }
+
+      prevMa111 = m111;
+      prevMa350 = m350;
+      prevCombined = compVal;
+    }
+
+    return { combined, piCycle, positionSize, signals };
+  }
 }
 
 window.IndicatorsEngine = IndicatorsEngine;
