@@ -865,4 +865,392 @@ class IndicatorsEngine {
   }
 }
 
+/**
+ * Auction Market Theory & Volume Profile Engine
+ * Calculates:
+ * 1. Visible Range Volume Profile (VPVR) with Buy/Sell Delta and Value Area (70%)
+ * 2. Fixed Range Volume Profile (FRVP) for bounded time intervals
+ * 3. Institutional Session TPO (Time Price Opportunity / Market Profile) with
+ *    30-min letters (A-Z), Initial Balance (IB), Value Area, Single Prints, and Naked POCs.
+ */
+class VolumeProfileEngine {
+  /**
+   * Calculate Visible Range Volume Profile (VPVR)
+   * @param {Array} candles - Array of candle objects { time, open, high, low, close, volume }
+   * @param {Object} visibleRange - { from: number, to: number } timestamps (seconds)
+   * @param {Object} options - { rowCount: 70, vaPercent: 0.70 }
+   */
+  static calculateVPVR(candles, visibleRange = null, options = {}) {
+    if (!candles || candles.length === 0) return null;
+
+    const rowCount = options.rowCount || 70;
+    const vaPercent = options.vaPercent !== undefined ? options.vaPercent : 0.70;
+
+    // 1. Filter candles within visible range
+    let filtered = candles;
+    if (visibleRange && visibleRange.from !== null && visibleRange.to !== null) {
+      filtered = candles.filter((c) => c.time >= visibleRange.from && c.time <= visibleRange.to);
+      if (filtered.length === 0) filtered = candles;
+    }
+
+    return this.computeProfileFromCandles(filtered, rowCount, vaPercent);
+  }
+
+  /**
+   * Calculate Fixed Range Volume Profile (FRVP) between two timestamps
+   */
+  static calculateFRVP(candles, startTime, endTime, options = {}) {
+    if (!candles || candles.length === 0) return null;
+
+    const rowCount = options.rowCount || 70;
+    const vaPercent = options.vaPercent !== undefined ? options.vaPercent : 0.70;
+
+    const tMin = Math.min(startTime, endTime);
+    const tMax = Math.max(startTime, endTime);
+
+    const filtered = candles.filter((c) => c.time >= tMin && c.time <= tMax);
+    if (filtered.length === 0) return null;
+
+    const profile = this.computeProfileFromCandles(filtered, rowCount, vaPercent);
+    if (profile) {
+      profile.startTime = tMin;
+      profile.endTime = tMax;
+    }
+    return profile;
+  }
+
+  /**
+   * Core Volume Profile binning & Value Area computation algorithm
+   */
+  static computeProfileFromCandles(candles, rowCount = 70, vaPercent = 0.70) {
+    if (!candles || candles.length === 0) return null;
+
+    let minPrice = Infinity;
+    let maxPrice = -Infinity;
+    let totalVolume = 0;
+
+    for (let i = 0; i < candles.length; i++) {
+      const c = candles[i];
+      if (c.low < minPrice) minPrice = c.low;
+      if (c.high > maxPrice) maxPrice = c.high;
+      totalVolume += (c.volume || 1);
+    }
+
+    if (!isFinite(minPrice) || !isFinite(maxPrice) || maxPrice <= minPrice) {
+      return null;
+    }
+
+    const priceRange = maxPrice - minPrice;
+    const binSize = priceRange / rowCount;
+
+    // Initialize bins
+    const bins = [];
+    for (let i = 0; i < rowCount; i++) {
+      const pLow = minPrice + i * binSize;
+      const pHigh = pLow + binSize;
+      bins.push({
+        index: i,
+        priceLow: pLow,
+        priceHigh: pHigh,
+        priceMid: pLow + binSize / 2,
+        buyVol: 0,
+        sellVol: 0,
+        totalVol: 0,
+        isInVA: false,
+        isPOC: false
+      });
+    }
+
+    // Distribute candle volumes into price bins
+    for (let i = 0; i < candles.length; i++) {
+      const c = candles[i];
+      const vol = (c.volume !== undefined && c.volume > 0) ? c.volume : 1;
+      const range = c.high - c.low;
+
+      // Estimate Buy vs Sell volume using close position in candle
+      let buyRatio = 0.5;
+      if (range > 0) {
+        if (c.close >= c.open) {
+          buyRatio = ((c.close - c.low) + (c.high - c.open)) / (2 * range);
+        } else {
+          buyRatio = (c.close - c.low) / (2 * range);
+        }
+        buyRatio = Math.max(0.15, Math.min(0.85, buyRatio));
+      }
+      const sellRatio = 1 - buyRatio;
+      const candleBuyVol = vol * buyRatio;
+      const candleSellVol = vol * sellRatio;
+
+      // Find overlapping bins
+      const startBinIdx = Math.max(0, Math.min(rowCount - 1, Math.floor((c.low - minPrice) / binSize)));
+      const endBinIdx = Math.max(0, Math.min(rowCount - 1, Math.floor((c.high - minPrice) / binSize)));
+      const span = Math.max(1, (endBinIdx - startBinIdx + 1));
+
+      const volPerBinBuy = candleBuyVol / span;
+      const volPerBinSell = candleSellVol / span;
+      const volPerBinTotal = vol / span;
+
+      for (let b = startBinIdx; b <= endBinIdx; b++) {
+        bins[b].buyVol += volPerBinBuy;
+        bins[b].sellVol += volPerBinSell;
+        bins[b].totalVol += volPerBinTotal;
+      }
+    }
+
+    // Find Point of Control (POC - bin with maximum total volume)
+    let pocIdx = 0;
+    let maxBinVol = -1;
+    for (let i = 0; i < bins.length; i++) {
+      if (bins[i].totalVol > maxBinVol) {
+        maxBinVol = bins[i].totalVol;
+        pocIdx = i;
+      }
+    }
+    bins[pocIdx].isPOC = true;
+
+    // Calculate Value Area (70% standard)
+    const targetVAVolume = totalVolume * vaPercent;
+    let currentVAVolume = bins[pocIdx].totalVol;
+    bins[pocIdx].isInVA = true;
+
+    let upIdx = pocIdx + 1;
+    let downIdx = pocIdx - 1;
+
+    while (currentVAVolume < targetVAVolume && (upIdx < rowCount || downIdx >= 0)) {
+      const upVol = upIdx < rowCount ? bins[upIdx].totalVol : -1;
+      const downVol = downIdx >= 0 ? bins[downIdx].totalVol : -1;
+
+      if (upVol >= downVol && upVol >= 0) {
+        currentVAVolume += upVol;
+        bins[upIdx].isInVA = true;
+        upIdx++;
+      } else if (downVol >= 0) {
+        currentVAVolume += downVol;
+        bins[downIdx].isInVA = true;
+        downIdx--;
+      } else if (upIdx < rowCount) {
+        currentVAVolume += upVol;
+        bins[upIdx].isInVA = true;
+        upIdx++;
+      } else {
+        break;
+      }
+    }
+
+    const valBinIdx = Math.max(0, downIdx + 1);
+    const vahBinIdx = Math.min(rowCount - 1, upIdx - 1);
+
+    const pocPrice = bins[pocIdx].priceMid;
+    const vahPrice = bins[vahBinIdx].priceHigh;
+    const valPrice = bins[valBinIdx].priceLow;
+
+    return {
+      bins,
+      poc: { price: pocPrice, volume: maxBinVol, index: pocIdx },
+      vah: { price: vahPrice, index: vahBinIdx },
+      val: { price: valPrice, index: valBinIdx },
+      minPrice,
+      maxPrice,
+      totalVolume,
+      maxBinVolume: maxBinVol
+    };
+  }
+
+  /**
+   * Calculate Institutional Session TPO (Time Price Opportunity / Market Profile)
+   * Generates 30-min bracket letters (A-Z, a-z), Initial Balance (IB 1h),
+   * Value Area (70% of TPOs), Single Prints, and Naked POCs.
+   *
+   * @param {Array} candles - Full history of candles
+   * @param {Object} options - { bracketMinutes: 30, vaPercent: 0.70, rowCount: 60 }
+   */
+  static calculateTPO(candles, options = {}) {
+    if (!candles || candles.length === 0) return [];
+
+    const bracketMinutes = options.bracketMinutes || 30;
+    const vaPercent = options.vaPercent !== undefined ? options.vaPercent : 0.70;
+    const rowCount = options.rowCount || 50;
+
+    const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+
+    // 1. Group candles by UTC calendar day (00:00:00 UTC)
+    const sessionsMap = new Map();
+    for (let i = 0; i < candles.length; i++) {
+      const c = candles[i];
+      const d = new Date(c.time * 1000);
+      const dayKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      const sessionStartUtc = Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 1000);
+
+      if (!sessionsMap.has(dayKey)) {
+        sessionsMap.set(dayKey, {
+          dayKey,
+          sessionStart: sessionStartUtc,
+          sessionEnd: sessionStartUtc + 86400,
+          candles: []
+        });
+      }
+      sessionsMap.get(dayKey).candles.push(c);
+    }
+
+    const sessionResults = [];
+    const allSessionList = Array.from(sessionsMap.values());
+
+    for (let sIdx = 0; sIdx < allSessionList.length; sIdx++) {
+      const sess = allSessionList[sIdx];
+      const sCandles = sess.candles;
+      if (sCandles.length < 2) continue;
+
+      let sMinPrice = Infinity;
+      let sMaxPrice = -Infinity;
+      for (let i = 0; i < sCandles.length; i++) {
+        if (sCandles[i].low < sMinPrice) sMinPrice = sCandles[i].low;
+        if (sCandles[i].high > sMaxPrice) sMaxPrice = sCandles[i].high;
+      }
+
+      if (!isFinite(sMinPrice) || !isFinite(sMaxPrice) || sMaxPrice <= sMinPrice) continue;
+
+      const priceRange = sMaxPrice - sMinPrice;
+      const binSize = priceRange / rowCount;
+
+      // Rows for TPO letters
+      const rows = [];
+      for (let r = 0; r < rowCount; r++) {
+        const pLow = sMinPrice + r * binSize;
+        rows.push({
+          index: r,
+          priceLow: pLow,
+          priceHigh: pLow + binSize,
+          priceMid: pLow + binSize / 2,
+          letters: new Set(),
+          letterString: '',
+          tpoCount: 0,
+          isInVA: false,
+          isPOC: false,
+          isSinglePrint: false
+        });
+      }
+
+      // Initial Balance tracking (first 1 hour = brackets 0 and 1: 'A' and 'B')
+      let ibHigh = -Infinity;
+      let ibLow = Infinity;
+
+      // Group candle into 30-min bracket
+      const bracketSeconds = bracketMinutes * 60;
+      for (let i = 0; i < sCandles.length; i++) {
+        const c = sCandles[i];
+        const elapsedSec = Math.max(0, c.time - sess.sessionStart);
+        const bracketIndex = Math.min(LETTERS.length - 1, Math.floor(elapsedSec / bracketSeconds));
+        const letter = LETTERS[bracketIndex] || '•';
+
+        // Update Initial Balance if in first 1 hour (brackets A & B)
+        if (bracketIndex <= 1) {
+          if (c.high > ibHigh) ibHigh = c.high;
+          if (c.low < ibLow) ibLow = c.low;
+        }
+
+        const startR = Math.max(0, Math.min(rowCount - 1, Math.floor((c.low - sMinPrice) / binSize)));
+        const endR = Math.max(0, Math.min(rowCount - 1, Math.floor((c.high - sMinPrice) / binSize)));
+
+        for (let r = startR; r <= endR; r++) {
+          rows[r].letters.add(letter);
+        }
+      }
+
+      let totalTPO = 0;
+      let pocRowIdx = 0;
+      let maxTPO = -1;
+
+      for (let r = 0; r < rowCount; r++) {
+        const arr = Array.from(rows[r].letters);
+        rows[r].tpoCount = arr.length;
+        rows[r].letterString = arr.join('');
+        totalTPO += arr.length;
+
+        if (arr.length > maxTPO) {
+          maxTPO = arr.length;
+          pocRowIdx = r;
+        }
+      }
+
+      rows[pocRowIdx].isPOC = true;
+
+      // Value Area Calculation (70% of total TPOs)
+      const targetTPO = totalTPO * vaPercent;
+      let currentTPO = rows[pocRowIdx].tpoCount;
+      rows[pocRowIdx].isInVA = true;
+
+      let upR = pocRowIdx + 1;
+      let downR = pocRowIdx - 1;
+
+      while (currentTPO < targetTPO && (upR < rowCount || downR >= 0)) {
+        const upCount = upR < rowCount ? rows[upR].tpoCount : -1;
+        const downCount = downR >= 0 ? rows[downR].tpoCount : -1;
+
+        if (upCount >= downCount && upCount >= 0) {
+          currentTPO += upCount;
+          rows[upR].isInVA = true;
+          upR++;
+        } else if (downCount >= 0) {
+          currentTPO += downCount;
+          rows[downR].isInVA = true;
+          downR--;
+        } else if (upR < rowCount) {
+          currentTPO += upCount;
+          rows[upR].isInVA = true;
+          upR++;
+        } else {
+          break;
+        }
+      }
+
+      const vahRowIdx = Math.min(rowCount - 1, upR - 1);
+      const valRowIdx = Math.max(0, downR + 1);
+
+      const pocPrice = rows[pocRowIdx].priceMid;
+      const vahPrice = rows[vahRowIdx].priceHigh;
+      const valPrice = rows[valRowIdx].priceLow;
+
+      // Single Prints Detection: rows inside profile that only have 1 letter
+      // (ignoring extreme high and low edges of the session)
+      for (let r = 1; r < rowCount - 1; r++) {
+        if (rows[r].tpoCount === 1) {
+          rows[r].isSinglePrint = true;
+        }
+      }
+
+      // Naked POC (NPOC) check:
+      // Does any subsequent session trade through this session's pocPrice?
+      let isNaked = true;
+      for (let nextS = sIdx + 1; nextS < allSessionList.length; nextS++) {
+        const nextCandles = allSessionList[nextS].candles;
+        for (let k = 0; k < nextCandles.length; k++) {
+          if (pocPrice >= nextCandles[k].low && pocPrice <= nextCandles[k].high) {
+            isNaked = false;
+            break;
+          }
+        }
+        if (!isNaked) break;
+      }
+
+      sessionResults.push({
+        dayKey: sess.dayKey,
+        sessionStart: sess.sessionStart,
+        sessionEnd: sess.sessionEnd,
+        minPrice: sMinPrice,
+        maxPrice: sMaxPrice,
+        rows,
+        poc: { price: pocPrice, tpoCount: maxTPO, index: pocRowIdx },
+        vah: { price: vahPrice, index: vahRowIdx },
+        val: { price: valPrice, index: valRowIdx },
+        ib: { high: isFinite(ibHigh) ? ibHigh : null, low: isFinite(ibLow) ? ibLow : null },
+        isNakedPOC: isNaked,
+        totalTPO
+      });
+    }
+
+    return sessionResults;
+  }
+}
+
 window.IndicatorsEngine = IndicatorsEngine;
+window.VolumeProfileEngine = VolumeProfileEngine;

@@ -646,6 +646,8 @@ class AppController {
           window.drawingEngine?.setTool('ruler');
         } else if (key === 'c') {
           window.drawingEngine?.setTool('channel');
+        } else if (key === 'p') {
+          window.drawingEngine?.setTool('fixed_vp');
         }
       }
 
@@ -790,6 +792,8 @@ class AppController {
     const hasAdaptEFV = wrapper.config.indicators.some((ind) => ind.id === 'adptefv' && ind.enabled);
     const hasPiCycle = wrapper.config.indicators.some((ind) => ind.id === 'picycle' && ind.enabled);
     const hasVol = wrapper.config.indicators.some((ind) => ind.id === 'volume' && ind.enabled);
+    const hasVPVR = wrapper.config.indicators.some((ind) => ind.id === 'vpvr' && ind.enabled);
+    const hasTPO = wrapper.config.indicators.some((ind) => ind.id === 'tpo' && ind.enabled);
 
     document.getElementById('ind-bb-chk').checked = hasBB;
     const gaussChk = document.getElementById('ind-gaussian-chk');
@@ -805,6 +809,10 @@ class AppController {
     const picycleChk = document.getElementById('ind-picycle-chk');
     if (picycleChk) picycleChk.checked = hasPiCycle;
     document.getElementById('ind-vol-chk').checked = hasVol;
+    const vpvrChk = document.getElementById('ind-vpvr-chk');
+    if (vpvrChk) vpvrChk.checked = hasVPVR;
+    const tpoChk = document.getElementById('ind-tpo-chk');
+    if (tpoChk) tpoChk.checked = hasTPO;
 
     modal.classList.add('open');
   }
@@ -819,6 +827,8 @@ class AppController {
     const hasAdaptEFV = document.getElementById('ind-adptefv-chk')?.checked || false;
     const hasPiCycle = document.getElementById('ind-picycle-chk')?.checked || false;
     const hasVol = document.getElementById('ind-vol-chk').checked;
+    const hasVPVR = document.getElementById('ind-vpvr-chk')?.checked || false;
+    const hasTPO = document.getElementById('ind-tpo-chk')?.checked || false;
 
     const newIndicators = [
       { id: 'bb', enabled: hasBB, params: { length: 20, mult: 2.0 } },
@@ -829,7 +839,9 @@ class AppController {
       { id: 'fractal', enabled: hasFractal, params: {} },
       { id: 'adptefv', enabled: hasAdaptEFV, params: {} },
       { id: 'picycle', enabled: hasPiCycle, params: {} },
-      { id: 'volume', enabled: hasVol, params: {} }
+      { id: 'volume', enabled: hasVol, params: {} },
+      { id: 'vpvr', enabled: hasVPVR, params: { rowCount: 70, vaPercent: 0.70, position: 'right' } },
+      { id: 'tpo', enabled: hasTPO, params: { rowCount: 45, vaPercent: 0.70, bracketMinutes: 30 } }
     ];
 
     if (applyToAll) {

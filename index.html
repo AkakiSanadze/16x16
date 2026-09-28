@@ -150,6 +150,18 @@
           <span>Vol (16)</span>
         </button>
 
+        <!-- Global VPVR Toggle -->
+        <button id="btn-toggle-global-vpvr" class="btn-nav" title="Visible Range Volume Profile-ის (VPVR) ჩართვა/გამორთვა ყველა 16 ჩარტზე" onclick="window.chartManager.toggleAllChartsIndicator('vpvr')">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12H9"/><path d="M21 6H13"/><path d="M21 18H7"/><line x1="3" y1="3" x2="3" y2="21"/></svg>
+          <span>VPVR (16)</span>
+        </button>
+
+        <!-- Global TPO Toggle -->
+        <button id="btn-toggle-global-tpo" class="btn-nav" title="Session TPO (Market Profile) ჩართვა/გამორთვა ყველა 16 ჩარტზე" onclick="window.chartManager.toggleAllChartsIndicator('tpo')">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 8h8M12 8v8"/></svg>
+          <span>TPO (16)</span>
+        </button>
+
         <!-- Watchlist Toggle -->
         <button id="btn-toggle-watchlist" class="btn-nav" title="Watchlist გვერდითი პანელი">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
@@ -288,6 +300,11 @@
         <!-- Parallel Channel -->
         <button class="btn-draw-tool" data-tool="channel" title="პარალელური არხი / Parallel Channel (C)">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="17" x2="19" y2="5"/><line x1="5" y1="21" x2="21" y2="9"/></svg>
+        </button>
+
+        <!-- Fixed Range Volume Profile (FRVP) -->
+        <button class="btn-draw-tool" data-tool="fixed_vp" title="Fixed Range Volume Profile / ფიქსირებული დიაპაზონის პროფილი (P)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4v16"/><path d="M20 4v16"/><path d="M4 8h10"/><path d="M4 12h14"/><path d="M4 16h8"/></svg>
         </button>
 
         <div class="draw-divider"></div>
@@ -505,6 +522,22 @@
             <span class="indicator-desc">ფერადი ჰისტოგრამა სანთლის მიმართულების მიხედვით</span>
           </div>
           <input type="checkbox" id="ind-vol-chk" checked>
+        </div>
+
+        <div class="indicator-row">
+          <div class="indicator-info">
+            <span class="indicator-name">Visible Range Volume Profile (VPVR)</span>
+            <span class="indicator-desc">Auction Market Theory: Buy/Sell დელტა, Value Area (70%), POC, VAH და VAL დონეები</span>
+          </div>
+          <input type="checkbox" id="ind-vpvr-chk">
+        </div>
+
+        <div class="indicator-row">
+          <div class="indicator-info">
+            <span class="indicator-name">Session TPO (Market Profile)</span>
+            <span class="indicator-desc">დღიური (00:00 UTC) 30-წუთიანი ასოები (A-Z), Initial Balance (IB 1h), Single Prints და Naked POC</span>
+          </div>
+          <input type="checkbox" id="ind-tpo-chk">
         </div>
       </div>
       <div class="modal-footer">
@@ -729,17 +762,17 @@
   <div id="toast-container" class="toast-container"></div>
 
   <!-- JavaScript Scripts (Local & Offline Ready) -->
-  <script src="js/vendor/lightweight-charts.standalone.production.js?v=27"></script>
-  <script src="js/storage.js?v=27"></script>
-  <script src="js/data-feed.js?v=27"></script>
-  <script src="js/indicators.js?v=27"></script>
-  <script src="js/pine-engine.js?v=27"></script>
-  <script src="js/confluence-radar.js?v=27"></script>
-  <script src="js/alerts.js?v=27"></script>
-  <script src="js/dual-screen.js?v=27"></script>
-  <script src="js/drawing-engine.js?v=27"></script>
-  <script src="js/chart-manager.js?v=27"></script>
-  <script src="js/app.js?v=27"></script>
-  <script src="js/mobile.js?v=27"></script>
+  <script src="js/vendor/lightweight-charts.standalone.production.js?v=29"></script>
+  <script src="js/storage.js?v=29"></script>
+  <script src="js/data-feed.js?v=29"></script>
+  <script src="js/indicators.js?v=29"></script>
+  <script src="js/pine-engine.js?v=29"></script>
+  <script src="js/confluence-radar.js?v=29"></script>
+  <script src="js/alerts.js?v=29"></script>
+  <script src="js/dual-screen.js?v=29"></script>
+  <script src="js/drawing-engine.js?v=29"></script>
+  <script src="js/chart-manager.js?v=29"></script>
+  <script src="js/app.js?v=29"></script>
+  <script src="js/mobile.js?v=29"></script>
 </body>
 </html>

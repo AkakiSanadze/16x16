@@ -282,8 +282,8 @@ class MobileManager {
 
     grid.addEventListener('touchstart', (e) => {
       if (e.touches.length !== 1) return;
-      // Don't swipe if in active drawing tool mode
-      if (window.drawingEngine && window.drawingEngine.activeTool !== 'cursor') return;
+      // Don't swipe if in active drawing tool mode or dragging a drawing handle
+      if (window.drawingEngine && (window.drawingEngine.activeTool !== 'cursor' || window.drawingEngine.dragHandle)) return;
 
       this.touchStartX = e.touches[0].clientX;
       this.touchStartY = e.touches[0].clientY;
@@ -292,7 +292,7 @@ class MobileManager {
 
     grid.addEventListener('touchend', (e) => {
       if (this.currentMobileLayout !== '1x1') return;
-      if (window.drawingEngine && window.drawingEngine.activeTool !== 'cursor') return;
+      if (window.drawingEngine && (window.drawingEngine.activeTool !== 'cursor' || window.drawingEngine.dragHandle)) return;
       if (!e.changedTouches || e.changedTouches.length === 0) return;
 
       const endX = e.changedTouches[0].clientX;

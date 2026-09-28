@@ -186,6 +186,9 @@ class ChartManager {
           <button class="btn-icon btn-refresh-chart" id="btn-refresh-${id}" title="ჩარტის განახლება (Refresh)" onclick="window.chartManager.refreshChart(${id})">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
           </button>
+          <button class="btn-icon btn-toggle-vpvr" id="btn-vpvr-${id}" title="Visible Range Volume Profile (VPVR)" onclick="window.chartManager.toggleIndicator(${id}, 'vpvr')">
+            <span style="font-size: 10px; font-weight: 800; letter-spacing: -0.5px;">VP</span>
+          </button>
           <button class="btn-icon" title="ინდიკატორები" onclick="window.app.openIndicatorModal(${id})">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
           </button>
@@ -539,6 +542,32 @@ class ChartManager {
       window.drawingEngine.attachToChart(wrapper);
     }
 
+    // Create Auction Market Theory overlay canvas (VPVR & Session TPO)
+    let amtCanvas = canvasContainer.querySelector(`#amt-canvas-${id}`);
+    if (!amtCanvas) {
+      amtCanvas = document.createElement('canvas');
+      amtCanvas.id = `amt-canvas-${id}`;
+      amtCanvas.className = 'chart-amt-overlay';
+      canvasContainer.appendChild(amtCanvas);
+    }
+    wrapper.amtCanvas = amtCanvas;
+
+    // Subscribe AMT to chart scroll, zoom, and price scale drags
+    chart.timeScale().subscribeVisibleTimeRangeChange(() => {
+      requestAnimationFrame(() => this.renderAuctionMarketTheory(wrapper));
+    });
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+      requestAnimationFrame(() => this.renderAuctionMarketTheory(wrapper));
+    });
+    canvasContainer.addEventListener('wheel', () => {
+      requestAnimationFrame(() => this.renderAuctionMarketTheory(wrapper));
+    }, { passive: true });
+    canvasContainer.addEventListener('mousemove', (e) => {
+      if (e.buttons > 0) {
+        requestAnimationFrame(() => this.renderAuctionMarketTheory(wrapper));
+      }
+    });
+
     return wrapper;
   }
 
@@ -627,6 +656,8 @@ class ChartManager {
 
     const items = [
       { id: 'volume', label: 'Vol', class: 'pill-vol' },
+      { id: 'vpvr', label: 'VPVR', class: 'pill-vpvr' },
+      { id: 'tpo', label: 'TPO', class: 'pill-tpo' },
       { id: 'bb', label: 'BB (20,2)', class: 'pill-bb' },
       { id: 'gaussian', label: 'Gauss (20,4)', class: 'pill-gaussian' },
       { id: 'rsi', label: 'RSI (14)', class: 'pill-rsi' },
@@ -672,6 +703,9 @@ class ChartManager {
       newState = true;
     }
 
+    const btn = document.getElementById(`btn-${indId}-${chartId}`);
+    if (btn) btn.classList.toggle('active', newState);
+
     this.applyDataToChart(wrapper, wrapper.candles);
     if (window.app && window.app.saveCurrentState) {
       window.app.saveCurrentState();
@@ -679,6 +713,8 @@ class ChartManager {
 
     const labels = {
       volume: 'Volume (მოცულობა)',
+      vpvr: 'Volume Profile (VPVR)',
+      tpo: 'Session TPO (Market Profile)',
       bb: 'Bollinger Bands (20,2)',
       gaussian: 'Gaussian Channel (20, 4 poles)',
       rsi: 'RSI (14)',
@@ -713,8 +749,15 @@ class ChartManager {
       } else {
         wrapper.config.indicators.push({ id: indId, enabled: targetState });
       }
+      const btn = document.getElementById(`btn-${indId}-${wrapper.id}`);
+      if (btn) btn.classList.toggle('active', targetState);
+
       this.applyDataToChart(wrapper, wrapper.candles);
     });
+
+    // Update global buttons in top nav if present
+    const globalBtn = document.getElementById(`btn-toggle-global-${indId}`);
+    if (globalBtn) globalBtn.classList.toggle('active', targetState);
 
     if (window.app && window.app.saveCurrentState) {
       window.app.saveCurrentState();
@@ -722,6 +765,8 @@ class ChartManager {
 
     const labels = {
       volume: 'Volume (მოცულობა)',
+      vpvr: 'Volume Profile (VPVR)',
+      tpo: 'Session TPO (Market Profile)',
       bb: 'Bollinger Bands',
       gaussian: 'Gaussian Channel',
       rsi: 'RSI',
@@ -1107,6 +1152,9 @@ class ChartManager {
     if (window.drawingEngine) {
       window.drawingEngine.renderChartDrawings(wrapper);
     }
+
+    // Render Auction Market Theory (VPVR & Session TPO)
+    this.renderAuctionMarketTheory(wrapper);
   }
 
   handleLiveCandle(wrapper, liveCandle) {
@@ -1162,6 +1210,11 @@ class ChartManager {
     // Update watchlist live price if matching
     if (window.app && window.app.updateWatchlistTicker) {
       window.app.updateWatchlistTicker(wrapper.config.symbol, liveCandle.close);
+    }
+
+    // Refresh AMT overlays if active
+    if (wrapper.config.indicators.some((i) => (i.id === 'vpvr' || i.id === 'tpo') && i.enabled)) {
+      requestAnimationFrame(() => this.renderAuctionMarketTheory(wrapper));
     }
   }
 
@@ -1608,7 +1661,11 @@ class ChartManager {
 
     // 2. Clear drawings from drawingEngine
     if (window.drawingEngine) {
-      window.drawingEngine.clearDrawingsForSymbol(wrapper.config.symbol);
+      if (typeof window.drawingEngine.clearDrawingsForChart === 'function') {
+        window.drawingEngine.clearDrawingsForChart(wrapper);
+      } else {
+        window.drawingEngine.clearDrawingsForSymbol(wrapper.config.symbol);
+      }
     }
 
     if (window.showToast) {
@@ -1673,7 +1730,245 @@ class ChartManager {
       if (window.drawingEngine) {
         window.drawingEngine.renderAllCharts();
       }
+      this.renderAllAuctionMarketTheory();
     });
+  }
+
+  /**
+   * Render Auction Market Theory (AMT) overlays across all active charts
+   */
+  renderAllAuctionMarketTheory() {
+    this.charts.forEach((wrapper) => {
+      this.renderAuctionMarketTheory(wrapper);
+    });
+  }
+
+  /**
+   * Render Auction Market Theory (AMT) overlays for a single chart wrapper:
+   * 1. Visible Range Volume Profile (VPVR) with Buy/Sell Delta and Value Area (70%)
+   * 2. Institutional Session TPO (Market Profile) with 30-min letters (A-Z) and Naked POCs
+   */
+  renderAuctionMarketTheory(wrapper) {
+    if (!wrapper || !wrapper.chart) return;
+    const canvas = wrapper.amtCanvas || document.getElementById(`amt-canvas-${wrapper.id}`);
+    if (!canvas) return;
+    const container = document.getElementById(`canvas-container-${wrapper.id}`);
+    if (!container) return;
+
+    const rect = container.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const expectedW = Math.round(rect.width * dpr);
+    const expectedH = Math.round(rect.height * dpr);
+    if (canvas.width !== expectedW || canvas.height !== expectedH) {
+      canvas.width = expectedW;
+      canvas.height = expectedH;
+    }
+
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.scale(dpr, dpr);
+
+    if (this.hideAllIndicators) return;
+    if (!wrapper.candles || wrapper.candles.length === 0 || !window.VolumeProfileEngine) return;
+
+    const hasVPVR = wrapper.config.indicators.some((i) => i.id === 'vpvr' && i.enabled);
+    const hasTPO = wrapper.config.indicators.some((i) => i.id === 'tpo' && i.enabled);
+    if (!hasVPVR && !hasTPO) return;
+
+    const timeScale = wrapper.chart.timeScale();
+    const visibleRange = timeScale.getVisibleRange();
+
+    // 1. Render Visible Range Volume Profile (VPVR)
+    if (hasVPVR) {
+      const vpvrConfig = wrapper.config.indicators.find((i) => i.id === 'vpvr');
+      const rowCount = vpvrConfig?.params?.rowCount || 70;
+      const vaPercent = vpvrConfig?.params?.vaPercent || 0.70;
+      const position = vpvrConfig?.params?.position || 'right';
+
+      const profile = window.VolumeProfileEngine.calculateVPVR(wrapper.candles, visibleRange, { rowCount, vaPercent });
+      if (profile && profile.bins && profile.bins.length > 0 && profile.maxBinVolume > 0) {
+        const maxProfileWidth = Math.min(rect.width * 0.30, 190);
+        const marginRight = 56; // clearance for right price scale
+        const marginLeft = 6;
+
+        profile.bins.forEach((bin) => {
+          if (bin.totalVol <= 0) return;
+          const yHigh = wrapper.mainSeries.priceToCoordinate(bin.priceHigh);
+          const yLow = wrapper.mainSeries.priceToCoordinate(bin.priceLow);
+          if (yHigh === null || yLow === null || isNaN(yHigh) || isNaN(yLow)) return;
+
+          const binTop = Math.min(yHigh, yLow);
+          const binHeight = Math.max(1.5, Math.abs(yHigh - yLow) - 0.5);
+
+          if (binTop + binHeight < 0 || binTop > rect.height) return;
+
+          const barWidth = (bin.totalVol / profile.maxBinVolume) * maxProfileWidth;
+          const buyWidth = (bin.buyVol / bin.totalVol) * barWidth;
+          const sellWidth = Math.max(0, barWidth - buyWidth);
+
+          const startX = position === 'right' ? (rect.width - marginRight - barWidth) : marginLeft;
+
+          // Value Area contrast styling
+          const buyColor = bin.isInVA ? 'rgba(8, 153, 129, 0.85)' : 'rgba(8, 153, 129, 0.28)';
+          const sellColor = bin.isInVA ? 'rgba(242, 54, 69, 0.85)' : 'rgba(242, 54, 69, 0.28)';
+
+          ctx.fillStyle = buyColor;
+          ctx.fillRect(startX, binTop, buyWidth, binHeight);
+
+          ctx.fillStyle = sellColor;
+          ctx.fillRect(startX + buyWidth, binTop, sellWidth, binHeight);
+        });
+
+        // POC Line & Price Badge
+        const yPoc = wrapper.mainSeries.priceToCoordinate(profile.poc.price);
+        if (yPoc !== null && !isNaN(yPoc) && yPoc >= 0 && yPoc <= rect.height) {
+          ctx.save();
+          ctx.strokeStyle = '#FF9800'; // Amber/Gold POC
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([6, 3]);
+          ctx.beginPath();
+          ctx.moveTo(0, yPoc);
+          ctx.lineTo(rect.width - marginRight, yPoc);
+          ctx.stroke();
+
+          const pocText = `POC: $${profile.poc.price >= 100 ? profile.poc.price.toFixed(2) : profile.poc.price.toFixed(4)}`;
+          ctx.font = 'bold 9px monospace';
+          const txtW = ctx.measureText(pocText).width;
+          const badgeX = position === 'right' ? (rect.width - marginRight - txtW - 10) : (marginLeft + 6);
+          ctx.fillStyle = '#FF9800';
+          ctx.fillRect(badgeX, yPoc - 7, txtW + 8, 14);
+          ctx.fillStyle = '#000000';
+          ctx.fillText(pocText, badgeX + 4, yPoc + 3.5);
+          ctx.restore();
+        }
+
+        // VAH Line & Price Badge
+        const yVah = wrapper.mainSeries.priceToCoordinate(profile.vah.price);
+        if (yVah !== null && !isNaN(yVah) && yVah >= 0 && yVah <= rect.height) {
+          ctx.save();
+          ctx.strokeStyle = '#00E5FF'; // Cyan
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(0, yVah);
+          ctx.lineTo(rect.width - marginRight, yVah);
+          ctx.stroke();
+
+          const vahText = `VAH: $${profile.vah.price >= 100 ? profile.vah.price.toFixed(2) : profile.vah.price.toFixed(4)}`;
+          ctx.font = 'bold 8.5px monospace';
+          const txtW = ctx.measureText(vahText).width;
+          const badgeX = position === 'right' ? (rect.width - marginRight - txtW - 8) : (marginLeft + 6);
+          ctx.fillStyle = 'rgba(0, 229, 255, 0.9)';
+          ctx.fillRect(badgeX, yVah - 6.5, txtW + 6, 13);
+          ctx.fillStyle = '#000000';
+          ctx.fillText(vahText, badgeX + 3, yVah + 3);
+          ctx.restore();
+        }
+
+        // VAL Line & Price Badge
+        const yVal = wrapper.mainSeries.priceToCoordinate(profile.val.price);
+        if (yVal !== null && !isNaN(yVal) && yVal >= 0 && yVal <= rect.height) {
+          ctx.save();
+          ctx.strokeStyle = '#00E5FF'; // Cyan
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(0, yVal);
+          ctx.lineTo(rect.width - marginRight, yVal);
+          ctx.stroke();
+
+          const valText = `VAL: $${profile.val.price >= 100 ? profile.val.price.toFixed(2) : profile.val.price.toFixed(4)}`;
+          ctx.font = 'bold 8.5px monospace';
+          const txtW = ctx.measureText(valText).width;
+          const badgeX = position === 'right' ? (rect.width - marginRight - txtW - 8) : (marginLeft + 6);
+          ctx.fillStyle = 'rgba(0, 229, 255, 0.9)';
+          ctx.fillRect(badgeX, yVal - 6.5, txtW + 6, 13);
+          ctx.fillStyle = '#000000';
+          ctx.fillText(valText, badgeX + 3, yVal + 3);
+          ctx.restore();
+        }
+      }
+    }
+
+    // 2. Render Session TPO (Market Profile)
+    if (hasTPO) {
+      const tpoConfig = wrapper.config.indicators.find((i) => i.id === 'tpo');
+      const tpoRowCount = tpoConfig?.params?.rowCount || 45;
+      const tpoSessions = window.VolumeProfileEngine.calculateTPO(wrapper.candles, { rowCount: tpoRowCount, vaPercent: 0.70 });
+
+      if (tpoSessions && tpoSessions.length > 0) {
+        tpoSessions.forEach((sess) => {
+          if (visibleRange && (sess.sessionEnd < visibleRange.from || sess.sessionStart > visibleRange.to)) {
+            return;
+          }
+
+          const startX = timeScale.timeToCoordinate(sess.sessionStart);
+          if (startX === null || isNaN(startX) || startX < -100 || startX > rect.width) return;
+
+          // Initial Balance (IB bracket for A + B on left of session)
+          if (sess.ib.high !== null && sess.ib.low !== null) {
+            const yIbHigh = wrapper.mainSeries.priceToCoordinate(sess.ib.high);
+            const yIbLow = wrapper.mainSeries.priceToCoordinate(sess.ib.low);
+            if (yIbHigh !== null && yIbLow !== null) {
+              ctx.save();
+              ctx.strokeStyle = '#FFD600';
+              ctx.lineWidth = 2.5;
+              ctx.beginPath();
+              ctx.moveTo(startX - 4, yIbHigh);
+              ctx.lineTo(startX - 4, yIbLow);
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+
+          // TPO Letter Strings
+          sess.rows.forEach((row) => {
+            if (row.tpoCount === 0) return;
+            const yMid = wrapper.mainSeries.priceToCoordinate(row.priceMid);
+            if (yMid === null || isNaN(yMid) || yMid < 0 || yMid > rect.height) return;
+
+            ctx.save();
+            ctx.font = 'bold 8.5px monospace';
+
+            if (row.isPOC) {
+              ctx.fillStyle = '#FF9800'; // Gold POC
+            } else if (row.isSinglePrint) {
+              ctx.fillStyle = '#E040FB'; // Magenta Single Print
+            } else if (row.isInVA) {
+              ctx.fillStyle = '#00E5FF'; // Cyan Value Area
+            } else {
+              ctx.fillStyle = 'rgba(155, 163, 175, 0.65)'; // Dim outside VA
+            }
+
+            ctx.fillText(row.letterString, startX + 2, yMid + 3);
+            ctx.restore();
+          });
+
+          // Naked POC (NPOC) ray
+          if (sess.isNakedPOC) {
+            const yPoc = wrapper.mainSeries.priceToCoordinate(sess.poc.price);
+            if (yPoc !== null && !isNaN(yPoc) && yPoc >= 0 && yPoc <= rect.height) {
+              ctx.save();
+              ctx.strokeStyle = 'rgba(255, 82, 82, 0.85)';
+              ctx.lineWidth = 1.2;
+              ctx.setLineDash([5, 3]);
+              ctx.beginPath();
+              ctx.moveTo(startX, yPoc);
+              ctx.lineTo(rect.width - 50, yPoc);
+              ctx.stroke();
+
+              ctx.font = 'bold 8px monospace';
+              ctx.fillStyle = '#FF5252';
+              ctx.fillText('NPOC', rect.width - 46, yPoc + 3);
+              ctx.restore();
+            }
+          }
+        });
+      }
+    }
   }
 
   setTheme(themeName) {
