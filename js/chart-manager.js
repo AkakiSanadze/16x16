@@ -191,6 +191,9 @@ class ChartManager {
           <button class="btn-icon" title="ჰორიზონტალური S/R ხაზი" onclick="window.chartManager.addSupportLineAtCurrentPrice(${id})">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="2" y1="12" x2="22" y2="12"/></svg>
           </button>
+          <button class="btn-icon btn-clear-chart-drawings" title="ნახაზების / S/R ხაზების გასუფთავება" onclick="window.chartManager.clearDrawingsForChart(${id})">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+          </button>
           <button class="btn-icon" title="ფასის ალერტის დამატება" onclick="window.chartManager.promptAddAlert(${id})">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
           </button>
@@ -1443,6 +1446,32 @@ class ChartManager {
     const lastCandle = wrapper.candles[wrapper.candles.length - 1];
     const price = lastCandle.close;
 
+    // Prefer drawingEngine so it supports selection, dragging, delete button, MTF sync
+    if (window.drawingEngine) {
+      const sym = wrapper.config.symbol.toUpperCase().replace('/', '');
+      const validTime = lastCandle.time || Math.floor(Date.now() / 1000);
+      const newId = `draw_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
+      const list = window.drawingEngine.getDrawingsForSymbol(sym);
+      const hDrawing = {
+        id: newId,
+        type: 'horizontal',
+        symbol: sym,
+        color: window.drawingEngine.selectedColor || '#00E5FF',
+        lineWidth: window.drawingEngine.lineWidth || 2,
+        points: [{ time: validTime, price: price }]
+      };
+      list.push(hDrawing);
+      window.drawingEngine.selectedDrawingId = newId;
+      window.drawingEngine.saveToStorage();
+      window.drawingEngine.broadcastDrawingUpdate();
+      window.drawingEngine.renderAllCharts();
+      window.drawingEngine.updateFloatingToolbar(wrapper);
+      if (window.showToast) {
+        window.showToast('ხაზი დამატებულია', `${wrapper.config.symbol} $${price.toLocaleString()} (წასაშლელად დააჭირეთ Delete ან 🗑️)`, 'success');
+      }
+      return;
+    }
+
     const line = wrapper.mainSeries.createPriceLine({
       price: price,
       color: '#00E5FF',
@@ -1455,6 +1484,33 @@ class ChartManager {
     wrapper.horizontalLines.push(line);
     if (window.showToast) {
       window.showToast('ხაზი დამატებულია', `${wrapper.config.symbol} $${price.toLocaleString()}`, 'success');
+    }
+  }
+
+  /**
+   * Clear all drawings and horizontal price lines on a specific chart
+   */
+  clearDrawingsForChart(id) {
+    const wrapper = this.charts.get(id);
+    if (!wrapper) return;
+
+    // 1. Remove any priceLines created on mainSeries
+    if (wrapper.horizontalLines && wrapper.horizontalLines.length > 0) {
+      wrapper.horizontalLines.forEach((line) => {
+        try {
+          wrapper.mainSeries.removePriceLine(line);
+        } catch (e) {}
+      });
+      wrapper.horizontalLines = [];
+    }
+
+    // 2. Clear drawings from drawingEngine
+    if (window.drawingEngine) {
+      window.drawingEngine.clearDrawingsForSymbol(wrapper.config.symbol);
+    }
+
+    if (window.showToast) {
+      window.showToast('ნახაზები გასუფთავდა', `${wrapper.config.symbol}-ის ნახაზები და ხაზები წაიშალა 🗑️`, 'info');
     }
   }
 

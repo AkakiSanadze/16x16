@@ -492,23 +492,85 @@ class AppController {
     // Clear / Delete drawing
     const btnClear = document.getElementById('btn-draw-clear');
     if (btnClear) {
-      btnClear.addEventListener('click', () => {
-        if (window.drawingEngine) {
-          if (window.drawingEngine.selectedDrawingId) {
-            window.drawingEngine.deleteSelected();
-          } else {
-            if (confirm('გსურთ ყველა ნახაზის გასუფთავება?')) {
-              window.drawingEngine.clearAllDrawings();
-            }
-          }
+      btnClear.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!window.drawingEngine) return;
+
+        // If a drawing is currently selected, delete it immediately!
+        if (window.drawingEngine.selectedDrawingId) {
+          window.drawingEngine.deleteSelected();
+          return;
         }
+
+        // Otherwise show clean dropdown options
+        this.toggleClearDrawingsMenu(btnClear);
       });
-      btnClear.addEventListener('dblclick', () => {
+
+      btnClear.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
         if (window.drawingEngine) {
           window.drawingEngine.clearAllDrawings();
         }
       });
     }
+  }
+
+  toggleClearDrawingsMenu(anchorBtn) {
+    const existing = document.getElementById('draw-clear-dropdown');
+    if (existing) {
+      existing.remove();
+      return;
+    }
+
+    const menu = document.createElement('div');
+    menu.id = 'draw-clear-dropdown';
+    menu.className = 'draw-clear-menu';
+
+    const activeChart = window.chartManager?.charts.get(window.chartManager.activeChartId);
+    const activeSymbol = activeChart ? activeChart.config.symbol : 'აქტიური';
+
+    menu.innerHTML = `
+      <div class="draw-clear-menu-header">ნახაზების წაშლა</div>
+      <div class="draw-clear-menu-item" id="dc-item-current">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+        <span>${activeSymbol}-ის ნახაზების წაშლა</span>
+      </div>
+      <div class="draw-clear-menu-item danger" id="dc-item-all">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+        <span>ყველა ნახაზის გასუფთავება (16 ჩარტი)</span>
+      </div>
+    `;
+
+    document.body.appendChild(menu);
+
+    const rect = anchorBtn.getBoundingClientRect();
+    menu.style.position = 'fixed';
+    menu.style.left = `${rect.right + 6}px`;
+    menu.style.top = `${rect.top}px`;
+
+    menu.querySelector('#dc-item-current').addEventListener('click', () => {
+      if (activeChart && window.chartManager) {
+        window.chartManager.clearDrawingsForChart(activeChart.id);
+      } else if (window.drawingEngine) {
+        window.drawingEngine.clearDrawingsForSymbol(activeSymbol);
+      }
+      menu.remove();
+    });
+
+    menu.querySelector('#dc-item-all').addEventListener('click', () => {
+      if (window.drawingEngine) {
+        window.drawingEngine.clearAllDrawings();
+      }
+      menu.remove();
+    });
+
+    const closeHandler = (e) => {
+      if (!menu.contains(e.target) && e.target !== anchorBtn) {
+        menu.remove();
+        window.removeEventListener('mousedown', closeHandler);
+      }
+    };
+    setTimeout(() => window.addEventListener('mousedown', closeHandler), 10);
   }
 
   applyTheme(theme) {
