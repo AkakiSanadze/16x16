@@ -18,7 +18,7 @@ class AppController {
     if ('caches' in window) {
       caches.keys().then((keys) => {
         keys.forEach((key) => {
-          if (key !== 'multi-chart-16x16-v12') {
+          if (key !== 'multi-chart-16x16-v21') {
             console.log('[Cache] Purging outdated cache:', key);
             caches.delete(key);
           }
@@ -27,7 +27,7 @@ class AppController {
     }
 
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=11').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=12').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;

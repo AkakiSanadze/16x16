@@ -1,5 +1,5 @@
 // 16x16 Multi-Chart Service Worker
-const CACHE_NAME = 'multi-chart-16x16-v20';
+const CACHE_NAME = 'multi-chart-16x16-v21';
 const ASSETS_TO_CACHE = [
   './',
   './favicon.ico',
