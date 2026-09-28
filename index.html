@@ -295,10 +295,26 @@
 
         <div class="indicator-row">
           <div class="indicator-info">
+            <span class="indicator-name">Gaussian Channel (20, 4 poles, 1.414x)</span>
+            <span class="indicator-desc">გაუსის დაბალ-დაყოვნებიანი არხის ფილტრი ტრენდის დერეფნებისა და ვოლატილობისთვის</span>
+          </div>
+          <input type="checkbox" id="ind-gaussian-chk">
+        </div>
+
+        <div class="indicator-row">
+          <div class="indicator-info">
             <span class="indicator-name">RSI (Relative Strength Index)</span>
             <span class="indicator-desc">14 პერიოდიანი Wilder's RMA ოსცილატორი (30/70 დონეები)</span>
           </div>
           <input type="checkbox" id="ind-rsi-chk" checked>
+        </div>
+
+        <div class="indicator-row">
+          <div class="indicator-info">
+            <span class="indicator-name">Stochastic RSI (14, 14, 3, 3)</span>
+            <span class="indicator-desc">%K და %D ოსცილატორი (20/80 დონეები) მომენტუმისა და ექსტრემუმებისთვის</span>
+          </div>
+          <input type="checkbox" id="ind-stochrsi-chk">
         </div>
 
         <div class="indicator-row">
@@ -339,6 +355,8 @@
             <select id="radar-indicator-select" class="nav-select">
               <option value="macd">MACD (Histogram & Cross)</option>
               <option value="rsi">RSI Trend (50 Level)</option>
+              <option value="stochrsi">Stochastic RSI (%K vs %D)</option>
+              <option value="gaussian">Gaussian Channel (Price vs Mid)</option>
               <option value="bb">Bollinger Bands (Price vs Mid)</option>
               <option value="ema">EMA 20 Trend</option>
             </select>
@@ -477,16 +495,16 @@
   <div id="toast-container" class="toast-container"></div>
 
   <!-- JavaScript Scripts (Local & Offline Ready) -->
-  <script src="js/vendor/lightweight-charts.standalone.production.js?v=10"></script>
-  <script src="js/storage.js?v=10"></script>
-  <script src="js/data-feed.js?v=10"></script>
-  <script src="js/indicators.js?v=10"></script>
-  <script src="js/pine-engine.js?v=10"></script>
-  <script src="js/confluence-radar.js?v=10"></script>
-  <script src="js/alerts.js?v=10"></script>
-  <script src="js/dual-screen.js?v=10"></script>
-  <script src="js/drawing-engine.js?v=10"></script>
-  <script src="js/chart-manager.js?v=10"></script>
-  <script src="js/app.js?v=10"></script>
+  <script src="js/vendor/lightweight-charts.standalone.production.js?v=11"></script>
+  <script src="js/storage.js?v=11"></script>
+  <script src="js/data-feed.js?v=11"></script>
+  <script src="js/indicators.js?v=11"></script>
+  <script src="js/pine-engine.js?v=11"></script>
+  <script src="js/confluence-radar.js?v=11"></script>
+  <script src="js/alerts.js?v=11"></script>
+  <script src="js/dual-screen.js?v=11"></script>
+  <script src="js/drawing-engine.js?v=11"></script>
+  <script src="js/chart-manager.js?v=11"></script>
+  <script src="js/app.js?v=11"></script>
 </body>
 </html>

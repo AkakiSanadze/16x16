@@ -52,6 +52,42 @@ class ConfluenceRadar {
       return { state: 'neutral', score: 0, reason: `RSI: ${lastRSI.toFixed(1)}` };
     }
 
+    if (this.targetIndicator === 'stochrsi') {
+      const stoch = IndicatorsEngine.calculateStochRSI(candles, 14, 14, 3, 3);
+      if (!stoch || stoch.k.length === 0 || stoch.d.length === 0) return { state: 'neutral', score: 0, reason: 'N/A' };
+      const lastK = stoch.k[stoch.k.length - 1].value;
+      const lastD = stoch.d[stoch.d.length - 1].value;
+
+      if (lastK > lastD && lastK < 80) {
+        return { state: 'bullish', score: 1, reason: `%K (${lastK.toFixed(1)}) > %D (${lastD.toFixed(1)}) Bullish Cross` };
+      } else if (lastK < lastD && lastK > 20) {
+        return { state: 'bearish', score: -1, reason: `%K (${lastK.toFixed(1)}) < %D (${lastD.toFixed(1)}) Bearish Cross` };
+      } else if (lastK <= 20) {
+        return { state: 'bullish', score: 1, reason: `Oversold Reversal (%K: ${lastK.toFixed(1)} <= 20)` };
+      } else if (lastK >= 80) {
+        return { state: 'bearish', score: -1, reason: `Overbought Exhaustion (%K: ${lastK.toFixed(1)} >= 80)` };
+      }
+      return { state: 'neutral', score: 0, reason: `%K: ${lastK.toFixed(1)}, %D: ${lastD.toFixed(1)}` };
+    }
+
+    if (this.targetIndicator === 'gaussian') {
+      const gc = IndicatorsEngine.calculateGaussianChannel(candles, 20, 4, 1.414);
+      if (!gc || gc.middle.length < 2) return { state: 'neutral', score: 0, reason: 'N/A' };
+      const lastMid = gc.middle[gc.middle.length - 1].value;
+      const prevMid = gc.middle[gc.middle.length - 2].value;
+      const isRising = lastMid >= prevMid;
+
+      if (last.close > lastMid && isRising) {
+        return { state: 'bullish', score: 1, reason: `ფასი > Gauss Mid ($${lastMid.toFixed(0)}) & მზარდი 🟢` };
+      } else if (last.close < lastMid && !isRising) {
+        return { state: 'bearish', score: -1, reason: `ფასი < Gauss Mid ($${lastMid.toFixed(0)}) & კლებადი 🔴` };
+      } else if (last.close > lastMid) {
+        return { state: 'bullish', score: 1, reason: `ფასი > Gauss Mid ($${lastMid.toFixed(0)})` };
+      } else {
+        return { state: 'bearish', score: -1, reason: `ფასი < Gauss Mid ($${lastMid.toFixed(0)})` };
+      }
+    }
+
     if (this.targetIndicator === 'bb') {
       const bb = IndicatorsEngine.calculateBollingerBands(candles, 20, 2.0);
       if (!bb || bb.middle.length === 0) return { state: 'neutral', score: 0, reason: 'N/A' };

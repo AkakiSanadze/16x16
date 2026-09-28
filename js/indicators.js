@@ -273,6 +273,98 @@ class IndicatorsEngine {
 
     return haCandles;
   }
+
+  /**
+   * Stochastic RSI (%K and %D)
+   * Formula:
+   * StochRSI = (RSI - lowest(RSI, stochPeriod)) / (highest(RSI, stochPeriod) - lowest(RSI, stochPeriod)) * 100
+   * %K = SMA(StochRSI, smoothK)
+   * %D = SMA(%K, smoothD)
+   */
+  static calculateStochRSI(data, rsiPeriod = 14, stochPeriod = 14, smoothK = 3, smoothD = 3) {
+    const rsiList = this.calculateRSI(data, rsiPeriod, 'close');
+    if (!rsiList || rsiList.length < stochPeriod) {
+      return { k: [], d: [] };
+    }
+
+    const rawStoch = [];
+    for (let i = stochPeriod - 1; i < rsiList.length; i++) {
+      let minR = rsiList[i].value;
+      let maxR = rsiList[i].value;
+      for (let j = 0; j < stochPeriod; j++) {
+        const val = rsiList[i - j].value;
+        if (val < minR) minR = val;
+        if (val > maxR) maxR = val;
+      }
+
+      const diff = maxR - minR;
+      const stochVal = diff === 0 ? 50 : ((rsiList[i].value - minR) / diff) * 100;
+      rawStoch.push({ time: rsiList[i].time, value: stochVal });
+    }
+
+    // %K = SMA(rawStoch, smoothK)
+    const kList = this.calculateSMA(rawStoch, smoothK, 'value').map((pt) => ({
+      time: pt.time,
+      value: Math.max(0, Math.min(100, pt.value))
+    }));
+
+    // %D = SMA(%K, smoothD)
+    const dList = this.calculateSMA(kList, smoothD, 'value').map((pt) => ({
+      time: pt.time,
+      value: Math.max(0, Math.min(100, pt.value))
+    }));
+
+    return { k: kList, d: dList };
+  }
+
+  /**
+   * Gaussian Channel (John Ehlers 4-Pole Gaussian Filter with Volatility Bands)
+   * Produces an ultra-smooth, low-lag trend filter and dynamic volatility envelope.
+   */
+  static calculateGaussianChannel(candles, period = 20, poles = 4, mult = 1.414) {
+    const upper = [];
+    const middle = [];
+    const lower = [];
+
+    if (!candles || candles.length < period) {
+      return { upper, middle, lower };
+    }
+
+    const w = (2 * Math.PI) / period;
+    const beta = (1 - Math.cos(w)) / (Math.pow(2, 1 / poles) - 1);
+    const alpha = -beta + Math.sqrt(beta * beta + 2 * beta);
+
+    const a1 = 4 * (1 - alpha);
+    const a2 = -6 * Math.pow(1 - alpha, 2);
+    const a3 = 4 * Math.pow(1 - alpha, 3);
+    const a4 = -Math.pow(1 - alpha, 4);
+    const alphaPoles = Math.pow(alpha, 4);
+
+    const filt = new Array(candles.length).fill(0);
+    const trFilt = new Array(candles.length).fill(0);
+
+    for (let i = 0; i < candles.length; i++) {
+      const c = candles[i];
+      const src = (c.high + c.low + c.close) / 3;
+      const prevClose = i > 0 ? candles[i - 1].close : c.open;
+      const tr = Math.max(c.high - c.low, Math.abs(c.high - prevClose), Math.abs(c.low - prevClose));
+
+      if (i < 4) {
+        filt[i] = src;
+        trFilt[i] = tr;
+      } else {
+        filt[i] = alphaPoles * src + a1 * filt[i - 1] + a2 * filt[i - 2] + a3 * filt[i - 3] + a4 * filt[i - 4];
+        trFilt[i] = alphaPoles * tr + a1 * trFilt[i - 1] + a2 * trFilt[i - 2] + a3 * trFilt[i - 3] + a4 * trFilt[i - 4];
+      }
+
+      const bandWidth = mult * trFilt[i];
+      upper.push({ time: c.time, value: filt[i] + bandWidth });
+      middle.push({ time: c.time, value: filt[i] });
+      lower.push({ time: c.time, value: filt[i] - bandWidth });
+    }
+
+    return { upper, middle, lower };
+  }
 }
 
 window.IndicatorsEngine = IndicatorsEngine;

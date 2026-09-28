@@ -373,6 +373,43 @@ class ChartManager {
       borderColor: colors.border
     });
 
+    // 6. Gaussian Channel series (Overlay on main price scale)
+    const gaussUpper = chart.addLineSeries({
+      color: 'rgba(8, 153, 129, 0.75)',
+      lineWidth: 1,
+      lineStyle: 0,
+      priceLineVisible: false
+    });
+    const gaussMiddle = chart.addLineSeries({
+      color: '#00E5FF',
+      lineWidth: 1.5,
+      lineStyle: 0,
+      priceLineVisible: false
+    });
+    const gaussLower = chart.addLineSeries({
+      color: 'rgba(242, 54, 69, 0.75)',
+      lineWidth: 1,
+      lineStyle: 0,
+      priceLineVisible: false
+    });
+
+    // 7. Stochastic RSI sub-pane series (%K and %D)
+    const stochKSeries = chart.addLineSeries({
+      color: '#00E5FF',
+      lineWidth: 1.5,
+      priceScaleId: 'stochrsi_scale',
+      priceLineVisible: false
+    });
+    const stochDSeries = chart.addLineSeries({
+      color: '#FFD600',
+      lineWidth: 1.5,
+      priceScaleId: 'stochrsi_scale',
+      priceLineVisible: false
+    });
+    chart.priceScale('stochrsi_scale').applyOptions({
+      borderColor: colors.border
+    });
+
     const wrapper = {
       id,
       config,
@@ -380,7 +417,9 @@ class ChartManager {
       mainSeries,
       volumeSeries,
       bbSeries: { upper: bbUpper, middle: bbMiddle, lower: bbLower },
+      gaussianSeries: { upper: gaussUpper, middle: gaussMiddle, lower: gaussLower },
       rsiSeries,
+      stochRsiSeries: { k: stochKSeries, d: stochDSeries },
       macdSeries: { line: macdLineSeries, signal: macdSignalSeries, hist: macdHistSeries },
       customPineSeries: [],
       horizontalLines: [],
@@ -445,61 +484,22 @@ class ChartManager {
       return;
     }
 
-    const hasMACD = wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled);
-    const hasRSI = wrapper.config.indicators.some((ind) => ind.id === 'rsi' && ind.enabled);
     const hasVol = wrapper.config.indicators.some((ind) => ind.id === 'volume' && ind.enabled);
+    const activeSubPanes = [];
 
-    if (hasMACD && hasRSI) {
-      // 3 separate vertical zones:
-      // Zone 1: Main Candles (top 0.05 to 0.50)
-      wrapper.chart.priceScale('right').applyOptions({
-        scaleMargins: { top: 0.05, bottom: 0.50 }
-      });
-      if (hasVol) {
-        wrapper.volumeSeries.priceScale().applyOptions({
-          scaleMargins: { top: 0.38, bottom: 0.50 }
-        });
-      }
-      // Zone 2: MACD Pane (0.52 to 0.75)
-      wrapper.chart.priceScale('macd_scale').applyOptions({
-        scaleMargins: { top: 0.52, bottom: 0.25 }
-      });
-      // Zone 3: RSI Pane (0.77 to 0.98)
-      wrapper.chart.priceScale('rsi_scale').applyOptions({
-        scaleMargins: { top: 0.77, bottom: 0.02 }
-      });
-    } else if (hasMACD && !hasRSI) {
-      // 2 separate vertical zones:
-      // Zone 1: Main Candles (top 0.05 to 0.68)
-      wrapper.chart.priceScale('right').applyOptions({
-        scaleMargins: { top: 0.05, bottom: 0.32 }
-      });
-      if (hasVol) {
-        wrapper.volumeSeries.priceScale().applyOptions({
-          scaleMargins: { top: 0.55, bottom: 0.32 }
-        });
-      }
-      // Zone 2: MACD Pane (0.70 to 0.98)
-      wrapper.chart.priceScale('macd_scale').applyOptions({
-        scaleMargins: { top: 0.70, bottom: 0.02 }
-      });
-    } else if (!hasMACD && hasRSI) {
-      // 2 separate vertical zones:
-      // Zone 1: Main Candles (top 0.05 to 0.68)
-      wrapper.chart.priceScale('right').applyOptions({
-        scaleMargins: { top: 0.05, bottom: 0.32 }
-      });
-      if (hasVol) {
-        wrapper.volumeSeries.priceScale().applyOptions({
-          scaleMargins: { top: 0.55, bottom: 0.32 }
-        });
-      }
-      // Zone 2: RSI Pane (0.70 to 0.98)
-      wrapper.chart.priceScale('rsi_scale').applyOptions({
-        scaleMargins: { top: 0.70, bottom: 0.02 }
-      });
-    } else {
-      // Pure candles (+ optional volume)
+    if (wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled)) {
+      activeSubPanes.push('macd_scale');
+    }
+    if (wrapper.config.indicators.some((ind) => ind.id === 'rsi' && ind.enabled)) {
+      activeSubPanes.push('rsi_scale');
+    }
+    if (wrapper.config.indicators.some((ind) => ind.id === 'stochrsi' && ind.enabled)) {
+      activeSubPanes.push('stochrsi_scale');
+    }
+
+    const count = activeSubPanes.length;
+
+    if (count === 0) {
       wrapper.chart.priceScale('right').applyOptions({
         scaleMargins: { top: 0.05, bottom: hasVol ? 0.15 : 0.05 }
       });
@@ -508,6 +508,51 @@ class ChartManager {
           scaleMargins: { top: 0.82, bottom: 0.02 }
         });
       }
+    } else if (count === 1) {
+      wrapper.chart.priceScale('right').applyOptions({
+        scaleMargins: { top: 0.05, bottom: 0.32 }
+      });
+      if (hasVol) {
+        wrapper.volumeSeries.priceScale().applyOptions({
+          scaleMargins: { top: 0.55, bottom: 0.32 }
+        });
+      }
+      wrapper.chart.priceScale(activeSubPanes[0]).applyOptions({
+        scaleMargins: { top: 0.70, bottom: 0.02 }
+      });
+    } else if (count === 2) {
+      wrapper.chart.priceScale('right').applyOptions({
+        scaleMargins: { top: 0.05, bottom: 0.50 }
+      });
+      if (hasVol) {
+        wrapper.volumeSeries.priceScale().applyOptions({
+          scaleMargins: { top: 0.38, bottom: 0.50 }
+        });
+      }
+      wrapper.chart.priceScale(activeSubPanes[0]).applyOptions({
+        scaleMargins: { top: 0.52, bottom: 0.26 }
+      });
+      wrapper.chart.priceScale(activeSubPanes[1]).applyOptions({
+        scaleMargins: { top: 0.76, bottom: 0.02 }
+      });
+    } else if (count >= 3) {
+      wrapper.chart.priceScale('right').applyOptions({
+        scaleMargins: { top: 0.05, bottom: 0.58 }
+      });
+      if (hasVol) {
+        wrapper.volumeSeries.priceScale().applyOptions({
+          scaleMargins: { top: 0.30, bottom: 0.58 }
+        });
+      }
+      wrapper.chart.priceScale(activeSubPanes[0]).applyOptions({
+        scaleMargins: { top: 0.44, bottom: 0.39 }
+      });
+      wrapper.chart.priceScale(activeSubPanes[1]).applyOptions({
+        scaleMargins: { top: 0.63, bottom: 0.20 }
+      });
+      wrapper.chart.priceScale(activeSubPanes[2]).applyOptions({
+        scaleMargins: { top: 0.82, bottom: 0.02 }
+      });
     }
   }
 
@@ -526,7 +571,9 @@ class ChartManager {
     const items = [
       { id: 'volume', label: 'Vol', class: 'pill-vol' },
       { id: 'bb', label: 'BB (20,2)', class: 'pill-bb' },
+      { id: 'gaussian', label: 'Gauss (20,4)', class: 'pill-gaussian' },
       { id: 'rsi', label: 'RSI (14)', class: 'pill-rsi' },
+      { id: 'stochrsi', label: 'StochRSI', class: 'pill-stochrsi' },
       { id: 'macd', label: 'MACD', class: 'pill-macd' }
     ];
 
@@ -573,7 +620,9 @@ class ChartManager {
     const labels = {
       volume: 'Volume (მოცულობა)',
       bb: 'Bollinger Bands (20,2)',
+      gaussian: 'Gaussian Channel (20, 4 poles)',
       rsi: 'RSI (14)',
+      stochrsi: 'Stochastic RSI (14, 14, 3, 3)',
       macd: 'MACD (12,26,9)'
     };
     const title = labels[indId] || indId;
@@ -752,7 +801,23 @@ class ChartManager {
         wrapper.bbSeries.lower.setData([]);
       }
 
-      // 2. RSI
+      // 2. Gaussian Channel (Overlay)
+      const hasGauss = wrapper.config.indicators.some((ind) => ind.id === 'gaussian' && ind.enabled);
+      wrapper.gaussianSeries.upper.applyOptions({ visible: hasGauss });
+      wrapper.gaussianSeries.middle.applyOptions({ visible: hasGauss });
+      wrapper.gaussianSeries.lower.applyOptions({ visible: hasGauss });
+      if (hasGauss) {
+        const gc = IndicatorsEngine.calculateGaussianChannel(candles, 20, 4, 1.414);
+        wrapper.gaussianSeries.upper.setData(gc.upper);
+        wrapper.gaussianSeries.middle.setData(gc.middle);
+        wrapper.gaussianSeries.lower.setData(gc.lower);
+      } else {
+        wrapper.gaussianSeries.upper.setData([]);
+        wrapper.gaussianSeries.middle.setData([]);
+        wrapper.gaussianSeries.lower.setData([]);
+      }
+
+      // 3. RSI
       const hasRSI = wrapper.config.indicators.some((ind) => ind.id === 'rsi' && ind.enabled);
       wrapper.rsiSeries.applyOptions({ visible: hasRSI });
       if (hasRSI) {
@@ -762,7 +827,20 @@ class ChartManager {
         wrapper.rsiSeries.setData([]);
       }
 
-      // 3. MACD
+      // 4. Stochastic RSI
+      const hasStochRSI = wrapper.config.indicators.some((ind) => ind.id === 'stochrsi' && ind.enabled);
+      wrapper.stochRsiSeries.k.applyOptions({ visible: hasStochRSI });
+      wrapper.stochRsiSeries.d.applyOptions({ visible: hasStochRSI });
+      if (hasStochRSI) {
+        const stoch = IndicatorsEngine.calculateStochRSI(candles, 14, 14, 3, 3);
+        wrapper.stochRsiSeries.k.setData(stoch.k);
+        wrapper.stochRsiSeries.d.setData(stoch.d);
+      } else {
+        wrapper.stochRsiSeries.k.setData([]);
+        wrapper.stochRsiSeries.d.setData([]);
+      }
+
+      // 5. MACD
       const hasMACD = wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled);
       wrapper.macdSeries.line.applyOptions({ visible: hasMACD });
       wrapper.macdSeries.signal.applyOptions({ visible: hasMACD });
@@ -778,7 +856,7 @@ class ChartManager {
         wrapper.macdSeries.hist.setData([]);
       }
 
-      // 4. Custom Pine Script Indicators
+      // 6. Custom Pine Script Indicators
       this.reapplyCustomPineScripts(wrapper);
     } else {
       // Clear and hide all indicators in Clean Mode
@@ -790,8 +868,18 @@ class ChartManager {
       wrapper.bbSeries.upper.setData([]);
       wrapper.bbSeries.middle.setData([]);
       wrapper.bbSeries.lower.setData([]);
+      wrapper.gaussianSeries.upper.applyOptions({ visible: false });
+      wrapper.gaussianSeries.middle.applyOptions({ visible: false });
+      wrapper.gaussianSeries.lower.applyOptions({ visible: false });
+      wrapper.gaussianSeries.upper.setData([]);
+      wrapper.gaussianSeries.middle.setData([]);
+      wrapper.gaussianSeries.lower.setData([]);
       wrapper.rsiSeries.applyOptions({ visible: false });
       wrapper.rsiSeries.setData([]);
+      wrapper.stochRsiSeries.k.applyOptions({ visible: false });
+      wrapper.stochRsiSeries.d.applyOptions({ visible: false });
+      wrapper.stochRsiSeries.k.setData([]);
+      wrapper.stochRsiSeries.d.setData([]);
       wrapper.macdSeries.line.applyOptions({ visible: false });
       wrapper.macdSeries.signal.applyOptions({ visible: false });
       wrapper.macdSeries.hist.applyOptions({ visible: false });
@@ -1243,6 +1331,11 @@ class ChartManager {
           rightPriceScale: { borderColor: colors.border },
           timeScale: { borderColor: colors.border }
         });
+        try {
+          wrapper.chart.priceScale('macd_scale').applyOptions({ borderColor: colors.border });
+          wrapper.chart.priceScale('rsi_scale').applyOptions({ borderColor: colors.border });
+          wrapper.chart.priceScale('stochrsi_scale').applyOptions({ borderColor: colors.border });
+        } catch (e) {}
       }
     });
   }

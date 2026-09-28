@@ -18,7 +18,7 @@ class AppController {
     if ('caches' in window) {
       caches.keys().then((keys) => {
         keys.forEach((key) => {
-          if (key !== 'multi-chart-16x16-v10') {
+          if (key !== 'multi-chart-16x16-v11') {
             console.log('[Cache] Purging outdated cache:', key);
             caches.delete(key);
           }
@@ -27,7 +27,7 @@ class AppController {
     }
 
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=10').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=11').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
@@ -551,12 +551,18 @@ class AppController {
 
     // Set checkboxes based on current indicators
     const hasBB = wrapper.config.indicators.some((ind) => ind.id === 'bb' && ind.enabled);
+    const hasGauss = wrapper.config.indicators.some((ind) => ind.id === 'gaussian' && ind.enabled);
     const hasRSI = wrapper.config.indicators.some((ind) => ind.id === 'rsi' && ind.enabled);
+    const hasStochRSI = wrapper.config.indicators.some((ind) => ind.id === 'stochrsi' && ind.enabled);
     const hasMACD = wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled);
     const hasVol = wrapper.config.indicators.some((ind) => ind.id === 'volume' && ind.enabled);
 
     document.getElementById('ind-bb-chk').checked = hasBB;
+    const gaussChk = document.getElementById('ind-gaussian-chk');
+    if (gaussChk) gaussChk.checked = hasGauss;
     document.getElementById('ind-rsi-chk').checked = hasRSI;
+    const stochChk = document.getElementById('ind-stochrsi-chk');
+    if (stochChk) stochChk.checked = hasStochRSI;
     document.getElementById('ind-macd-chk').checked = hasMACD;
     document.getElementById('ind-vol-chk').checked = hasVol;
 
@@ -565,13 +571,17 @@ class AppController {
 
   saveIndicatorsModal(applyToAll = false) {
     const hasBB = document.getElementById('ind-bb-chk').checked;
+    const hasGauss = document.getElementById('ind-gaussian-chk')?.checked || false;
     const hasRSI = document.getElementById('ind-rsi-chk').checked;
+    const hasStochRSI = document.getElementById('ind-stochrsi-chk')?.checked || false;
     const hasMACD = document.getElementById('ind-macd-chk').checked;
     const hasVol = document.getElementById('ind-vol-chk').checked;
 
     const newIndicators = [
       { id: 'bb', enabled: hasBB, params: { length: 20, mult: 2.0 } },
+      { id: 'gaussian', enabled: hasGauss, params: { period: 20, poles: 4, mult: 1.414 } },
       { id: 'rsi', enabled: hasRSI, params: { length: 14 } },
+      { id: 'stochrsi', enabled: hasStochRSI, params: { rsiPeriod: 14, stochPeriod: 14, smoothK: 3, smoothD: 3 } },
       { id: 'macd', enabled: hasMACD, params: { fast: 12, slow: 26, signal: 9 } },
       { id: 'volume', enabled: hasVol, params: {} }
     ];
@@ -581,14 +591,14 @@ class AppController {
         wrapper.config.indicators = JSON.parse(JSON.stringify(newIndicators));
         window.chartManager.applyDataToChart(wrapper, wrapper.candles);
       });
-      this.showToast('ინდიკატორები', `ყველა 16 ჩარტზე შენახულია: Vol=${hasVol ? 'On' : 'Off'}, MACD=${hasMACD ? 'On' : 'Off'}`, 'success');
+      this.showToast('ინდიკატორები', `ყველა 16 ჩარტზე შენახულია (Gauss=${hasGauss ? 'On' : 'Off'}, StochRSI=${hasStochRSI ? 'On' : 'Off'})`, 'success');
     } else {
       const wrapper = window.chartManager.charts.get(this.targetChartForIndicators);
       if (wrapper) {
         wrapper.config.indicators = newIndicators;
         window.chartManager.applyDataToChart(wrapper, wrapper.candles);
       }
-      this.showToast('ინდიკატორები', `ჩარტ ${this.targetChartForIndicators + 1}-ზე განახლდა: Vol=${hasVol ? 'On' : 'Off'}`, 'success');
+      this.showToast('ინდიკატორები', `ჩარტ ${this.targetChartForIndicators + 1}-ზე განახლდა`, 'success');
     }
 
     this.saveCurrentState();

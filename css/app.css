@@ -577,7 +577,9 @@ html, body {
 
 .ind-pill.active.pill-vol { color: #00E676; border-color: rgba(0, 230, 118, 0.4); }
 .ind-pill.active.pill-bb { color: #2962FF; border-color: rgba(41, 98, 255, 0.4); }
+.ind-pill.active.pill-gaussian { color: #00E5FF; border-color: rgba(0, 229, 255, 0.4); }
 .ind-pill.active.pill-rsi { color: #E040FB; border-color: rgba(224, 64, 251, 0.4); }
+.ind-pill.active.pill-stochrsi { color: #FFD600; border-color: rgba(255, 214, 0, 0.4); }
 .ind-pill.active.pill-macd { color: #00E5FF; border-color: rgba(0, 229, 255, 0.4); }
 
 .ind-pill.disabled {
