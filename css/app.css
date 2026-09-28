@@ -44,19 +44,21 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  background: rgba(11, 14, 20, 0.9);
+  background: var(--bg-tertiary);
   border: 1px solid var(--border-color);
+  color: var(--text-primary);
   padding: 4px 10px;
   border-radius: 20px;
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
   transition: all 0.2s ease;
+  white-space: nowrap;
 }
 
 .radar-pill-btn:hover {
   border-color: var(--accent-cyan);
-  background-color: var(--bg-tertiary);
+  background-color: var(--bg-secondary);
 }
 
 .radar-pill-btn.full-bullish {
@@ -69,6 +71,34 @@
   background: rgba(242, 54, 69, 0.15);
   border-color: var(--color-down);
   color: #FF5252;
+}
+
+body.theme-light .radar-pill-btn {
+  background: #ffffff;
+  border-color: #d0d7de;
+  color: #1f2328;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+body.theme-light .radar-pill-btn:hover {
+  background: #f6f8fa;
+  border-color: #0969da;
+}
+
+body.theme-light .radar-pill-btn.full-bullish {
+  background: rgba(8, 153, 129, 0.12);
+  border-color: #089981;
+  color: #089981;
+}
+
+body.theme-light .radar-pill-btn.full-bearish {
+  background: rgba(242, 54, 69, 0.12);
+  border-color: #cf222e;
+  color: #cf222e;
+}
+
+body.theme-light .radar-dot {
+  background-color: #8c959f;
 }
 
 .radar-dot {
@@ -86,6 +116,44 @@
 .radar-pill-btn.full-bearish .radar-dot {
   background-color: #FF1744;
   box-shadow: 0 0 8px #FF1744;
+}
+
+/* Floating PIP Mode for Confluence Radar */
+#modal-confluence.floating-pip {
+  pointer-events: none;
+  background: transparent !important;
+}
+
+#modal-confluence.floating-pip .modal-backdrop {
+  display: none !important;
+}
+
+#modal-confluence.floating-pip .modal-dialog {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  width: 540px;
+  max-width: calc(100vw - 40px);
+  max-height: 70vh;
+  margin: 0;
+  pointer-events: auto;
+  z-index: 1050;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+  border: 1px solid var(--accent-cyan);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+#modal-confluence.floating-pip .modal-body {
+  overflow-y: auto;
+  max-height: calc(70vh - 110px);
+}
+
+body.theme-light #modal-confluence.floating-pip .modal-dialog {
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.15);
+  border-color: #0969da;
 }
 
 

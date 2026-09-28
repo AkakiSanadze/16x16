@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>⚡ Confluence Radar Matrix - 16x16</title>
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/components.css">
+  <style>
+    body {
+      background-color: var(--bg-primary);
+      color: var(--text-primary);
+      margin: 0;
+      padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow-y: auto;
+    }
+    .radar-window-container {
+      max-width: 900px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .radar-win-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border-color);
+    }
+    .radar-win-title {
+      font-size: 16px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .radar-win-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: var(--bg-secondary);
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+    }
+    .radar-win-controls label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .confluence-summary-card {
+      margin-top: 0;
+    }
+    .table-container {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .confluence-grid-table {
+      width: 100%;
+      margin: 0;
+    }
+    .live-pulse {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #00E676;
+      box-shadow: 0 0 8px #00E676;
+      animation: pulse 1.5s infinite;
+    }
+    @keyframes pulse {
+      0% { opacity: 0.4; }
+      50% { opacity: 1; transform: scale(1.15); }
+      100% { opacity: 0.4; }
+    }
+  </style>
+</head>
+<body class="theme-dark">
+  <div class="radar-window-container">
+    <div class="radar-win-header">
+      <div class="radar-win-title">
+        <span class="live-pulse"></span>
+        <span>⚡ Multi-Timeframe Confluence Radar (ცალკე ფანჯარა)</span>
+      </div>
+      <div style="display: flex; gap: 8px; align-items: center;">
+        <button id="btn-toggle-theme" class="btn-sm btn-secondary" title="თემის გადართვა (Dark / Light / OLED)">
+          🌗 თემა
+        </button>
+      </div>
+    </div>
+
+    <!-- Controls Bar -->
+    <div class="radar-win-controls">
+      <label>
+        <span>სამიზნე ინდიკატორი:</span>
+        <select id="radar-indicator-select" class="nav-select">
+          <option value="macd">MACD (Histogram & Cross)</option>
+          <option value="rsi">RSI Trend (50 Level)</option>
+          <option value="stochrsi">Stochastic RSI (%K vs %D)</option>
+          <option value="gaussian">Gaussian Channel (Price vs Mid)</option>
+          <option value="bb">Bollinger Bands (Price vs Mid)</option>
+          <option value="ema">EMA 20 Trend</option>
+          <option value="fractal">Fractal Harmonic (Oscillator & Signals)</option>
+          <option value="adptefv">Adaptive EFV (Composite vs 50 / Trend)</option>
+          <option value="picycle">BTC Confluence & Pi Cycle 2 (Combined vs 50 / Signals)</option>
+        </select>
+      </label>
+
+      <label>
+        <span>თანხვედრის ზღვარი:</span>
+        <select id="radar-threshold-select" class="nav-select">
+          <option value="100">100% (მკაცრი კონსენსუსი - ყველა ტაიმფრეიმი)</option>
+          <option value="80">80%+ (ძლიერი უმრავლესობა)</option>
+          <option value="70">70%+ (უმრავლესობა)</option>
+        </select>
+      </label>
+
+      <label class="toggle-label" style="margin-left: auto;">
+        <input type="checkbox" id="radar-audio-chk" checked>
+        <span>ხმოვანი ალერტი</span>
+      </label>
+    </div>
+
+    <!-- Confluence Summary Card -->
+    <div class="confluence-summary-card">
+      <div class="summary-score-box">
+        <span class="summary-score-title">Bullish თანხვედრა</span>
+        <span id="radar-bull-score" class="summary-score-value bullish">0% (0/16)</span>
+      </div>
+      <div class="summary-score-box">
+        <span class="summary-score-title">Bearish თანხვედრა</span>
+        <span id="radar-bear-score" class="summary-score-value bearish">0% (0/16)</span>
+      </div>
+      <div class="summary-score-box" style="align-items: flex-end;">
+        <span class="summary-score-title">საერთო კონსენსუსი</span>
+        <span id="radar-overall-status" class="badge-status neutral">SCANNING</span>
+      </div>
+    </div>
+
+    <!-- Confluence Detail Table -->
+    <div class="table-container">
+      <table class="confluence-grid-table">
+        <thead>
+          <tr>
+            <th>ტაიმფრეიმი</th>
+            <th>მონეტა</th>
+            <th>სტატუსი</th>
+            <th>ინდიკატორის დეტალები</th>
+          </tr>
+        </thead>
+        <tbody id="confluence-table-body">
+          <tr>
+            <td colspan="4" style="text-align: center; padding: 20px; color: var(--text-muted);">
+              მონაცემები იტვირთება მთავარი ფანჯრიდან...
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    (function() {
+      // Sync theme from opener or localStorage
+      const themes = ['theme-dark', 'theme-light', 'theme-oled'];
+      let currentTheme = localStorage.getItem('16x16_theme') || 'theme-dark';
+      document.body.className = currentTheme;
+
+      const btnTheme = document.getElementById('btn-toggle-theme');
+      if (btnTheme) {
+        btnTheme.addEventListener('click', () => {
+          const idx = themes.indexOf(currentTheme);
+          currentTheme = themes[(idx + 1) % themes.length];
+          document.body.className = currentTheme;
+          localStorage.setItem('16x16_theme', currentTheme);
+        });
+      }
+
+      const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('16x16_radar_channel') : null;
+
+      const selectInd = document.getElementById('radar-indicator-select');
+      const selectThresh = document.getElementById('radar-threshold-select');
+      const chkAudio = document.getElementById('radar-audio-chk');
+
+      // Sync controls change to main window
+      if (selectInd) {
+        selectInd.addEventListener('change', (e) => {
+          const ind = e.target.value;
+          if (channel) channel.postMessage({ type: 'SET_TARGET_INDICATOR', indicator: ind });
+          if (window.opener && window.opener.confluenceRadar) {
+            window.opener.confluenceRadar.targetIndicator = ind;
+            updateUI(window.opener.confluenceRadar.scanAllCharts());
+          }
+        });
+      }
+
+      if (selectThresh) {
+        selectThresh.addEventListener('change', (e) => {
+          const thresh = parseInt(e.target.value, 10);
+          if (channel) channel.postMessage({ type: 'SET_THRESHOLD', threshold: thresh });
+          if (window.opener && window.opener.confluenceRadar) {
+            window.opener.confluenceRadar.thresholdPct = thresh;
+            updateUI(window.opener.confluenceRadar.scanAllCharts());
+          }
+        });
+      }
+
+      function updateUI(report) {
+        if (!report) return;
+
+        const bullScore = document.getElementById('radar-bull-score');
+        const bearScore = document.getElementById('radar-bear-score');
+        const overallStatus = document.getElementById('radar-overall-status');
+        const tableBody = document.getElementById('confluence-table-body');
+
+        if (bullScore) bullScore.textContent = `${report.bullishPct}% (${report.bullishCount}/${report.total})`;
+        if (bearScore) bearScore.textContent = `${report.bearishPct}% (${report.bearishCount}/${report.total})`;
+
+        if (overallStatus) {
+          overallStatus.className = 'badge-status';
+          if (report.consensus === 'full_bullish') {
+            overallStatus.classList.add('bullish');
+            overallStatus.textContent = '100% BULLISH 🔥';
+          } else if (report.consensus === 'full_bearish') {
+            overallStatus.classList.add('bearish');
+            overallStatus.textContent = '100% BEARISH 🚨';
+          } else if (report.consensus === 'strong_bullish') {
+            overallStatus.classList.add('bullish');
+            overallStatus.textContent = 'STRONG BULLISH 🟢';
+          } else if (report.consensus === 'strong_bearish') {
+            overallStatus.classList.add('bearish');
+            overallStatus.textContent = 'STRONG BEARISH 🔴';
+          } else {
+            overallStatus.classList.add('neutral');
+            overallStatus.textContent = 'MIXED / NEUTRAL ⚪';
+          }
+        }
+
+        if (tableBody && report.details) {
+          tableBody.innerHTML = report.details.map((d) => {
+            const badgeClass = d.state === 'bullish' ? 'bullish' : (d.state === 'bearish' ? 'bearish' : 'neutral');
+            const stateIcon = d.state === 'bullish' ? '🟢' : (d.state === 'bearish' ? '🔴' : '⚪');
+            return `
+              <tr>
+                <td><strong>${d.interval}</strong></td>
+                <td><span style="font-weight: 600;">${d.symbol}</span></td>
+                <td><span class="badge-status ${badgeClass}">${stateIcon} ${d.state.toUpperCase()}</span></td>
+                <td style="color: var(--text-secondary); font-family: monospace; font-size: 11px;">${d.reason}</td>
+              </tr>
+            `;
+          }).join('');
+        }
+      }
+
+      // Listen on BroadcastChannel
+      if (channel) {
+        channel.onmessage = (event) => {
+          if (event.data && event.data.type === 'RADAR_UPDATE' && event.data.report) {
+            updateUI(event.data.report);
+            if (event.data.targetIndicator && selectInd && selectInd.value !== event.data.targetIndicator) {
+              selectInd.value = event.data.targetIndicator;
+            }
+          }
+        };
+      }
+
+      // Initial check & interval polling from window.opener
+      function pollOpener() {
+        if (window.opener && window.opener.confluenceRadar) {
+          const report = window.opener.confluenceRadar.scanAllCharts();
+          if (report) updateUI(report);
+        }
+      }
+
+      pollOpener();
+      setInterval(pollOpener, 1500);
+    })();
+  </script>
+</body>
+</html>

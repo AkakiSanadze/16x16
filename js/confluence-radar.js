@@ -10,6 +10,28 @@ class ConfluenceRadar {
     this.lastTriggeredState = null; // 'bullish' | 'bearish' | null
     this.activeTimeframeFilter = new Set(); // if empty, checks all active charts
     this.audioAlertEnabled = true;
+    this.broadcastChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('16x16_radar_channel') : null;
+    this.popoutWindow = null;
+
+    if (this.broadcastChannel) {
+      this.broadcastChannel.onmessage = (e) => {
+        if (e.data && e.data.type === 'SET_TARGET_INDICATOR') {
+          this.targetIndicator = e.data.indicator;
+          const selectInd = document.getElementById('radar-indicator-select');
+          if (selectInd) selectInd.value = this.targetIndicator;
+          if (window.app && window.app.updateConfluenceModalUI) {
+            window.app.updateConfluenceModalUI();
+          }
+        } else if (e.data && e.data.type === 'SET_THRESHOLD') {
+          this.thresholdPct = e.data.threshold;
+          const selectThresh = document.getElementById('radar-threshold-select');
+          if (selectThresh) selectThresh.value = this.thresholdPct;
+          if (window.app && window.app.updateConfluenceModalUI) {
+            window.app.updateConfluenceModalUI();
+          }
+        }
+      };
+    }
   }
 
   /**
@@ -220,7 +242,7 @@ class ConfluenceRadar {
       this.lastTriggeredState = null;
     }
 
-    return {
+    const report = {
       indicator: this.targetIndicator.toUpperCase(),
       total,
       bullishCount,
@@ -231,6 +253,46 @@ class ConfluenceRadar {
       consensus,
       details
     };
+
+    // Broadcast live report to pop-out window if open
+    if (this.broadcastChannel) {
+      try {
+        this.broadcastChannel.postMessage({
+          type: 'RADAR_UPDATE',
+          report,
+          targetIndicator: this.targetIndicator,
+          thresholdPct: this.thresholdPct
+        });
+      } catch (e) {}
+    }
+
+    return report;
+  }
+
+  /**
+   * Open dedicated standalone pop-out window
+   */
+  openPopoutWindow() {
+    if (this.popoutWindow && !this.popoutWindow.closed) {
+      this.popoutWindow.focus();
+      return;
+    }
+    const width = 640;
+    const height = 820;
+    const left = Math.max(0, (window.screen.width || 1440) - width - 40);
+    const top = 60;
+    this.popoutWindow = window.open(
+      'radar-window.html',
+      '16x16_Radar_Popout',
+      `width=${width},height=${height},left=${left},top=${top},menubar=no,toolbar=no,location=no,status=no,resizable=yes`
+    );
+
+    if (window.app && window.app.closeAllModals) {
+      window.app.closeAllModals();
+    }
+    if (window.showToast) {
+      window.showToast('რადარი', 'რადარი გაიხსნა ცალკე ფანჯარაში ⧉', 'info');
+    }
   }
 
   onFullConfluenceTriggered(direction, count, total) {

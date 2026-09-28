@@ -89,8 +89,60 @@ class AppController {
       this.allWorkspaces = saved;
     }
 
-    // Default workspace: BTC 16 Timeframes
-    this.currentWorkspace = this.allWorkspaces.find((w) => w.id === 'btc-16-tf') || this.allWorkspaces[0];
+    // Automatic Migration: Upgrade built-in workspaces & replace old coins
+    const deprecatedCoins = {
+      'AVAXUSDT': { sym: 'PAXGUSDT', ex: 'binance' },
+      'PEPEUSDT': { sym: 'VVVUSDT', ex: 'bybit' },
+      'WIFUSDT': { sym: 'DIEMUSDT', ex: 'dex' },
+      'APTUSDT': { sym: 'ATOMUSDT', ex: 'binance' },
+      'INJUSDT': { sym: 'NIGHTUSDT', ex: 'binance' }
+    };
+
+    let needsSave = false;
+
+    // Ensure built-in workspaces always have latest definitions (especially top-16-crypto)
+    defaultWorkspaces.forEach((defWs) => {
+      const existing = this.allWorkspaces.find((w) => w.id === defWs.id);
+      if (!existing) {
+        this.allWorkspaces.push(defWs);
+        needsSave = true;
+      } else if (defWs.id === 'top-16-crypto') {
+        const hasOld = existing.charts && existing.charts.some((c) => deprecatedCoins[c.symbol]);
+        if (hasOld) {
+          console.log('[Workspaces] Updating top-16-crypto with latest symbols (PAXG, VVV, DIEM, ATOM, NIGHT)...');
+          existing.charts = JSON.parse(JSON.stringify(defWs.charts));
+          needsSave = true;
+        }
+      }
+    });
+
+    // Also migrate any custom or other workspaces that still reference old coins
+    this.allWorkspaces.forEach((ws) => {
+      if (ws.charts) {
+        ws.charts.forEach((c) => {
+          if (deprecatedCoins[c.symbol]) {
+            const repl = deprecatedCoins[c.symbol];
+            console.log(`[Workspaces] Migrating ${c.symbol} -> ${repl.sym} in workspace ${ws.id}`);
+            c.symbol = repl.sym;
+            c.exchange = repl.ex;
+            needsSave = true;
+          }
+        });
+      }
+    });
+
+    if (needsSave) {
+      for (const ws of this.allWorkspaces) {
+        await window.storageManager.set('workspaces', ws.id, ws);
+      }
+    }
+
+    // Default workspace: respect last active workspace or fallback to top-16-crypto / btc-16-tf
+    const lastActiveId = localStorage.getItem('16x16_active_workspace_id');
+    this.currentWorkspace = (lastActiveId && this.allWorkspaces.find((w) => w.id === lastActiveId))
+      || this.allWorkspaces.find((w) => w.id === 'top-16-crypto')
+      || this.allWorkspaces.find((w) => w.id === 'btc-16-tf')
+      || this.allWorkspaces[0];
 
     // Self-healing: if current workspace has all 16 charts with identical intervals (e.g. all 1s from previous test or click),
     // restore the proper distinct multi-timeframe distribution!
@@ -147,6 +199,7 @@ class AppController {
         const target = this.allWorkspaces.find((w) => w.id === selectedId);
         if (target) {
           this.currentWorkspace = target;
+          localStorage.setItem('16x16_active_workspace_id', target.id);
           await window.chartManager.initLayout(this.currentWorkspace);
           // Update active grid button
           document.querySelectorAll('.btn-grid-layout').forEach((b) => {
@@ -896,14 +949,35 @@ class AppController {
   setupConfluenceRadar() {
     const btnRadar = document.getElementById('btn-open-confluence');
     const modalRadar = document.getElementById('modal-confluence');
+    const btnPip = document.getElementById('btn-radar-pip');
+    const btnPopout = document.getElementById('btn-radar-popout');
     const selectInd = document.getElementById('radar-indicator-select');
     const selectThresh = document.getElementById('radar-threshold-select');
     const chkAudio = document.getElementById('radar-audio-chk');
 
     if (btnRadar && modalRadar) {
       btnRadar.addEventListener('click', () => {
+        if (window.confluenceRadar.popoutWindow && !window.confluenceRadar.popoutWindow.closed) {
+          window.confluenceRadar.popoutWindow.focus();
+          this.showToast('რადარი', 'რადარი გახსნილია ცალკე ფანჯარაში ⧉', 'info');
+          return;
+        }
         this.updateConfluenceModalUI();
         modalRadar.classList.add('open');
+      });
+    }
+
+    if (btnPip && modalRadar) {
+      btnPip.addEventListener('click', () => {
+        const isPip = modalRadar.classList.toggle('floating-pip');
+        btnPip.textContent = isPip ? '🗖 ცენტრში' : '📌 მცურავი რეჟიმი';
+        btnPip.title = isPip ? 'მოდალის ცენტრში დაბრუნება' : 'ჩარტებზე მცურავ რეჟიმში გადაყვანა (Backdrop-ის გარეშე)';
+      });
+    }
+
+    if (btnPopout) {
+      btnPopout.addEventListener('click', () => {
+        window.confluenceRadar.openPopoutWindow();
       });
     }
 

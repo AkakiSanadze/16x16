@@ -1,8 +1,9 @@
 // 16x16 Multi-Chart Service Worker
-const CACHE_NAME = 'multi-chart-16x16-v14';
+const CACHE_NAME = 'multi-chart-16x16-v15';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
+  './radar-window.html',
   './manifest.json',
   './css/app.css',
   './css/components.css',
