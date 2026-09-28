@@ -688,20 +688,21 @@ class AppController {
     if (!listEl) return;
 
     const defaultWatchlist = [
-      { sym: 'BTCUSDT', price: '66,240', chg: '+2.8%' },
-      { sym: 'ETHUSDT', price: '3,480', chg: '+1.9%' },
-      { sym: 'SOLUSDT', price: '158.40', chg: '+4.5%' },
-      { sym: 'BNBUSDT', price: '585.10', chg: '+0.6%' },
-      { sym: 'XRPUSDT', price: '0.6120', chg: '+3.1%' },
-      { sym: 'DOGEUSDT', price: '0.1280', chg: '+5.4%' },
-      { sym: 'ADAUSDT', price: '0.4120', chg: '+1.2%' },
-      { sym: 'AVAXUSDT', price: '29.30', chg: '+3.8%' },
-      { sym: 'LINKUSDT', price: '12.80', chg: '+2.2%' },
-      { sym: 'SUIUSDT', price: '1.740', chg: '+8.9%' },
-      { sym: 'PEPEUSDT', price: '0.0000104', chg: '+6.2%' },
-      { sym: 'WIFUSDT', price: '2.140', chg: '+7.1%' },
-      { sym: 'NEARUSDT', price: '5.20', chg: '+3.4%' },
-      { sym: 'INJUSDT', price: '22.40', chg: '+1.8%' }
+      { sym: 'BTCUSDT', price: '66,240', chg: '+2.8%', ex: 'binance' },
+      { sym: 'ETHUSDT', price: '3,480', chg: '+1.9%', ex: 'binance' },
+      { sym: 'SOLUSDT', price: '158.40', chg: '+4.5%', ex: 'binance' },
+      { sym: 'BNBUSDT', price: '585.10', chg: '+0.6%', ex: 'binance' },
+      { sym: 'XRPUSDT', price: '0.6120', chg: '+3.1%', ex: 'binance' },
+      { sym: 'DOGEUSDT', price: '0.1280', chg: '+5.4%', ex: 'binance' },
+      { sym: 'ADAUSDT', price: '0.4120', chg: '+1.2%', ex: 'binance' },
+      { sym: 'PAXGUSDT', price: '4,165.80', chg: '+0.5%', ex: 'binance' },
+      { sym: 'LINKUSDT', price: '12.80', chg: '+2.2%', ex: 'binance' },
+      { sym: 'SUIUSDT', price: '1.740', chg: '+8.9%', ex: 'binance' },
+      { sym: 'VVVUSDT', price: '27.85', chg: '+12.4%', ex: 'bybit' },
+      { sym: 'DIEMUSDT', price: '1,959.30', chg: '+5.7%', ex: 'dex' },
+      { sym: 'ATOMUSDT', price: '1.758', chg: '+3.2%', ex: 'binance' },
+      { sym: 'NEARUSDT', price: '5.20', chg: '+3.4%', ex: 'binance' },
+      { sym: 'NIGHTUSDT', price: '0.02598', chg: '+14.8%', ex: 'binance' }
     ];
 
     listEl.innerHTML = '';
@@ -722,7 +723,7 @@ class AppController {
       `;
 
       row.addEventListener('click', () => {
-        window.chartManager.changeChartSymbol(window.chartManager.activeChartId, item.sym, 'binance', 'spot');
+        window.chartManager.changeChartSymbol(window.chartManager.activeChartId, item.sym, item.ex || 'binance', 'spot');
         this.showToast('Watchlist', `${item.sym} დაყენდა აქტიურ ჩარტზე`, 'info');
       });
 

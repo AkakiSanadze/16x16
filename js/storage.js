@@ -183,16 +183,28 @@ class StorageManager {
 
     // Top 16 crypto watchlist preset
     const top16Coins = [
-      'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT',
-      'XRPUSDT', 'DOGEUSDT', 'ADAUSDT', 'AVAXUSDT',
-      'LINKUSDT', 'SUIUSDT', 'NEARUSDT', 'PEPEUSDT',
-      'WIFUSDT', 'APTUSDT', 'DOTUSDT', 'INJUSDT'
+      { sym: 'BTCUSDT', ex: 'binance' },
+      { sym: 'ETHUSDT', ex: 'binance' },
+      { sym: 'SOLUSDT', ex: 'binance' },
+      { sym: 'BNBUSDT', ex: 'binance' },
+      { sym: 'XRPUSDT', ex: 'binance' },
+      { sym: 'DOGEUSDT', ex: 'binance' },
+      { sym: 'ADAUSDT', ex: 'binance' },
+      { sym: 'PAXGUSDT', ex: 'binance' },
+      { sym: 'LINKUSDT', ex: 'binance' },
+      { sym: 'SUIUSDT', ex: 'binance' },
+      { sym: 'NEARUSDT', ex: 'binance' },
+      { sym: 'VVVUSDT', ex: 'bybit' },
+      { sym: 'DIEMUSDT', ex: 'dex' },
+      { sym: 'ATOMUSDT', ex: 'binance' },
+      { sym: 'DOTUSDT', ex: 'binance' },
+      { sym: 'NIGHTUSDT', ex: 'binance' }
     ];
 
-    const top16Charts = top16Coins.map((sym, i) => ({
+    const top16Charts = top16Coins.map((item, i) => ({
       id: i,
-      symbol: sym,
-      exchange: 'binance',
+      symbol: item.sym,
+      exchange: item.ex,
       marketType: 'spot',
       interval: '15m',
       chartType: 'candlestick',

@@ -114,10 +114,20 @@ class DataFeedManager {
     }
 
     const sym = symbol.toUpperCase().replace('/', '');
-    const exInterval = this.getExchangeInterval(exchange, interval);
+    let activeExchange = exchange;
+
+    // Special routing for DEX and Bybit-only tokens
+    if (sym === 'DIEMUSDT' || sym === 'DIEM' || exchange === 'dex') {
+      return this.fetchDiemKlines(interval, limit);
+    }
+    if (sym === 'VVVUSDT' || sym === 'VVV') {
+      activeExchange = 'bybit';
+    }
+
+    const exInterval = this.getExchangeInterval(activeExchange, interval);
 
     try {
-      if (exchange === 'binance') {
+      if (activeExchange === 'binance') {
         const isFutures = marketType === 'futures';
         const baseUrl = isFutures
           ? 'https://fapi.binance.com/fapi/v1/klines'
@@ -128,7 +138,33 @@ class DataFeedManager {
         const url = `${baseUrl}?symbol=${sym}&interval=${actualInterval}&limit=${limit}`;
 
         const res = await fetch(url);
-        if (!res.ok) throw new Error(`Binance error: ${res.status} ${res.statusText}`);
+        if (!res.ok) {
+          // If Binance fails (e.g. Bybit-only coin), try Bybit as secondary
+          const bybitRes = await fetch(`https://api.bybit.com/v5/market/kline?category=spot&symbol=${sym}&interval=${exInterval}&limit=${Math.min(limit, 200)}`);
+          if (bybitRes.ok) {
+            const bybitJson = await bybitRes.json();
+            if (bybitJson.retCode === 0 && bybitJson.result && bybitJson.result.list && bybitJson.result.list.length > 0) {
+              const list = [...bybitJson.result.list].reverse();
+              return list.map((item) => {
+                const open = parseFloat(item[1]);
+                const high = parseFloat(item[2]);
+                const low = parseFloat(item[3]);
+                const close = parseFloat(item[4]);
+                const volume = parseFloat(item[5]);
+                return {
+                  time: Math.floor(parseInt(item[0]) / 1000),
+                  open,
+                  high,
+                  low,
+                  close,
+                  volume,
+                  color: close >= open ? '#089981' : '#f23645'
+                };
+              });
+            }
+          }
+          throw new Error(`Binance error: ${res.status} ${res.statusText}`);
+        }
         const data = await res.json();
 
         return data.map((item) => {
@@ -147,7 +183,7 @@ class DataFeedManager {
             color: close >= open ? '#089981' : '#f23645'
           };
         });
-      } else if (exchange === 'bybit') {
+      } else if (activeExchange === 'bybit') {
         const category = marketType === 'futures' ? 'linear' : 'spot';
         const url = `https://api.bybit.com/v5/market/kline?category=${category}&symbol=${sym}&interval=${exInterval}&limit=${Math.min(limit, 200)}`;
 
@@ -185,19 +221,108 @@ class DataFeedManager {
     }
   }
 
-  generateFallbackKlines(interval, limit) {
+  async fetchDiemKlines(interval, limit = 500) {
+    const pool = '0x01271A205e3F37cbfC9B353170D726060E193C0D';
+    try {
+      let timeframe = 'minute';
+      let aggregate = 15;
+      if (interval === '1m') { timeframe = 'minute'; aggregate = 1; }
+      else if (interval === '5m') { timeframe = 'minute'; aggregate = 5; }
+      else if (interval === '15m') { timeframe = 'minute'; aggregate = 15; }
+      else if (interval === '1h') { timeframe = 'hour'; aggregate = 1; }
+      else if (interval === '4h') { timeframe = 'hour'; aggregate = 4; }
+      else if (interval === '1d') { timeframe = 'day'; aggregate = 1; }
+      else if (interval.endsWith('m')) { timeframe = 'minute'; aggregate = parseInt(interval) || 15; }
+      else if (interval.endsWith('h')) { timeframe = 'hour'; aggregate = parseInt(interval) || 1; }
+      else if (interval.endsWith('d') || interval.endsWith('D')) { timeframe = 'day'; aggregate = 1; }
+
+      const url = `https://api.geckoterminal.com/api/v2/networks/base/pools/${pool}/ohlcv/${timeframe}?aggregate=${aggregate}&limit=${Math.min(limit, 100)}`;
+      const res = await fetch(url, { headers: { Accept: 'application/json' } });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.data && json.data.attributes && json.data.attributes.ohlcv_list && json.data.attributes.ohlcv_list.length > 0) {
+          const list = [...json.data.attributes.ohlcv_list].reverse();
+          return list.map((item) => {
+            const time = item[0];
+            const open = parseFloat(item[1]);
+            const high = parseFloat(item[2]);
+            const low = parseFloat(item[3]);
+            const close = parseFloat(item[4]);
+            const volume = parseFloat(item[5]);
+            return {
+              time,
+              open,
+              high,
+              low,
+              close,
+              volume,
+              color: close >= open ? '#089981' : '#f23645'
+            };
+          });
+        }
+      }
+    } catch (e) {}
+
+    // Fallback using live DexScreener price
+    try {
+      const dsRes = await fetch(`https://api.dexscreener.com/latest/dex/pairs/base/${pool}`);
+      if (dsRes.ok) {
+        const dsJson = await dsRes.json();
+        const livePrice = parseFloat(dsJson?.pair?.priceUsd) || 1959.39;
+        return this.generateFallbackKlines(interval, limit, livePrice);
+      }
+    } catch (e) {}
+
+    return this.generateFallbackKlines(interval, limit, 1959.39);
+  }
+
+  subscribeDiem(interval, callback) {
+    const pool = '0x01271A205e3F37cbfC9B353170D726060E193C0D';
+    let lastPrice = 1959.39;
+
+    const poll = async () => {
+      try {
+        const res = await fetch(`https://api.dexscreener.com/latest/dex/pairs/base/${pool}`);
+        if (res.ok) {
+          const json = await res.json();
+          const p = parseFloat(json?.pair?.priceUsd);
+          if (p && !isNaN(p)) lastPrice = p;
+        }
+      } catch (e) {}
+
+      const now = Math.floor(Date.now() / 1000);
+      const bucketTime = DataFeedManager.getBucketTime(now, interval);
+      callback({
+        time: bucketTime,
+        open: lastPrice,
+        high: lastPrice * (1 + (Math.random() * 0.0015)),
+        low: lastPrice * (1 - (Math.random() * 0.0015)),
+        close: lastPrice,
+        volume: Math.random() * 10 + 1,
+        isSynthetic: true,
+        color: '#089981'
+      });
+    };
+
+    poll();
+    const timer = setInterval(poll, 4000);
+    return () => clearInterval(timer);
+  }
+
+  generateFallbackKlines(interval, limit, basePrice = 65000) {
     const candles = [];
-    let price = 65000;
+    let price = basePrice;
     const nowSec = Math.floor(Date.now() / 1000);
     const stepSec = 60;
+    const volatility = basePrice * 0.005;
 
     for (let i = limit; i > 0; i--) {
       const time = nowSec - (i * stepSec);
-      const delta = (Math.random() - 0.49) * 150;
+      const delta = (Math.random() - 0.49) * volatility;
       const open = price;
       const close = price + delta;
-      const high = Math.max(open, close) + Math.random() * 80;
-      const low = Math.min(open, close) - Math.random() * 80;
+      const high = Math.max(open, close) + Math.random() * (volatility * 0.6);
+      const low = Math.min(open, close) - Math.random() * (volatility * 0.6);
       const volume = Math.random() * 15 + 2;
       price = close;
       candles.push({
@@ -217,6 +342,15 @@ class DataFeedManager {
    * Subscribe to real-time candlestick stream
    */
   subscribeKlines(exchange, marketType, symbol, interval, callback) {
+    const symClean = symbol.toUpperCase().replace('/', '');
+    if (symClean === 'DIEMUSDT' || symClean === 'DIEM' || exchange === 'dex') {
+      return this.subscribeDiem(interval, callback);
+    }
+    let activeExchange = exchange;
+    if (symClean === 'VVVUSDT' || symClean === 'VVV') {
+      activeExchange = 'bybit';
+    }
+
     if (['5d', '2w', '3M', '6M', '1Y', '12M'].includes(interval)) {
       const baseInterval = interval === '5d' ? '1d' : (interval === '2w' ? '1w' : '1M');
 
@@ -234,21 +368,21 @@ class DataFeedManager {
         });
       };
 
-      return this.subscribeKlines(exchange, marketType, symbol, baseInterval, syntheticCallback);
+      return this.subscribeKlines(activeExchange, marketType, symbol, baseInterval, syntheticCallback);
     }
 
-    const subKey = `${exchange}_${marketType}_${symbol.toUpperCase()}_${interval}`;
+    const subKey = `${activeExchange}_${marketType}_${symbol.toUpperCase()}_${interval}`;
 
     if (!this.subscribers.has(subKey)) {
       this.subscribers.set(subKey, new Set());
     }
     this.subscribers.get(subKey).add(callback);
 
-    this.ensureSocketConnection(exchange, marketType);
-    this.sendSubscription(exchange, marketType, symbol, interval, true);
+    this.ensureSocketConnection(activeExchange, marketType);
+    this.sendSubscription(activeExchange, marketType, symbol, interval, true);
 
     return () => {
-      this.unsubscribeKlines(exchange, marketType, symbol, interval, callback);
+      this.unsubscribeKlines(activeExchange, marketType, symbol, interval, callback);
     };
   }
 
@@ -496,15 +630,15 @@ class DataFeedManager {
       { symbol: 'XRPUSDT', name: 'XRP', exchange: 'Binance', market: 'Spot' },
       { symbol: 'DOGEUSDT', name: 'Dogecoin', exchange: 'Binance', market: 'Spot' },
       { symbol: 'ADAUSDT', name: 'Cardano', exchange: 'Binance', market: 'Spot' },
-      { symbol: 'AVAXUSDT', name: 'Avalanche', exchange: 'Binance', market: 'Spot' },
+      { symbol: 'PAXGUSDT', name: 'PAX Gold (პაქსოსის ოქრო)', exchange: 'Binance', market: 'Spot' },
       { symbol: 'LINKUSDT', name: 'Chainlink', exchange: 'Binance', market: 'Spot' },
       { symbol: 'SUIUSDT', name: 'Sui', exchange: 'Binance', market: 'Spot' },
       { symbol: 'NEARUSDT', name: 'NEAR Protocol', exchange: 'Binance', market: 'Spot' },
-      { symbol: 'PEPEUSDT', name: 'Pepe', exchange: 'Binance', market: 'Spot' },
-      { symbol: 'WIFUSDT', name: 'dogwifhat', exchange: 'Binance', market: 'Spot' },
-      { symbol: 'APTUSDT', name: 'Aptos', exchange: 'Binance', market: 'Spot' },
+      { symbol: 'VVVUSDT', name: 'Venice.ai (VVV)', exchange: 'Bybit', market: 'Spot' },
+      { symbol: 'DIEMUSDT', name: 'Venice.ai (DIEM)', exchange: 'DEX', market: 'Spot' },
+      { symbol: 'ATOMUSDT', name: 'Cosmos Hub (ATOM)', exchange: 'Binance', market: 'Spot' },
       { symbol: 'DOTUSDT', name: 'Polkadot', exchange: 'Binance', market: 'Spot' },
-      { symbol: 'INJUSDT', name: 'Injective', exchange: 'Binance', market: 'Spot' },
+      { symbol: 'NIGHTUSDT', name: 'Midnight Token (NIGHT)', exchange: 'Binance', market: 'Spot' },
       { symbol: 'TONUSDT', name: 'Toncoin', exchange: 'Binance', market: 'Spot' },
       { symbol: 'SHIBUSDT', name: 'Shiba Inu', exchange: 'Binance', market: 'Spot' },
       { symbol: 'RENDERUSDT', name: 'Render', exchange: 'Binance', market: 'Spot' },
