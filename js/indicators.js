@@ -179,15 +179,26 @@ class IndicatorsEngine {
       signalLine.push({ time: s.time, value: s.value });
     });
 
-    // Calculate Histogram = MACD - Signal
-    macdSeries.forEach((m) => {
+    // Calculate Histogram = MACD - Signal (TradingView 4-color gradient)
+    macdSeries.forEach((m, idx) => {
       const sVal = sigMap.get(m.time);
       if (sVal !== undefined) {
         const histVal = m.value - sVal;
+        const prevHistVal = idx > 0 && macdSeries[idx - 1] && sigMap.has(macdSeries[idx - 1].time)
+          ? macdSeries[idx - 1].value - sigMap.get(macdSeries[idx - 1].time)
+          : histVal;
+
+        let barColor;
+        if (histVal >= 0) {
+          barColor = histVal >= prevHistVal ? '#26a69a' : 'rgba(38, 166, 154, 0.45)';
+        } else {
+          barColor = histVal <= prevHistVal ? '#ef5350' : 'rgba(239, 83, 80, 0.45)';
+        }
+
         histogram.push({
           time: m.time,
           value: histVal,
-          color: histVal >= 0 ? '#089981' : '#f23645'
+          color: barColor
         });
       }
     });

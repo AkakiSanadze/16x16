@@ -14,12 +14,42 @@ class AppController {
   async init() {
     console.log('[App] Initializing 16x16 Multi-Chart Terminal...');
 
-    // 1. Register PWA Service Worker if supported
+    // 1. Purge legacy caches and register PWA Service Worker
+    if ('caches' in window) {
+      caches.keys().then((keys) => {
+        keys.forEach((key) => {
+          if (key !== 'multi-chart-16x16-v6') {
+            console.log('[Cache] Purging outdated cache:', key);
+            caches.delete(key);
+          }
+        });
+      });
+    }
+
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=6').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
+        reg.addEventListener('updatefound', () => {
+          const newWorker = reg.installing;
+          if (newWorker) {
+            newWorker.addEventListener('statechange', () => {
+              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                console.log('[PWA] New version ready, activating...');
+                newWorker.postMessage({ type: 'SKIP_WAITING' });
+              }
+            });
+          }
+        });
       }).catch((err) => {
         console.warn('[PWA] Service Worker registration failed:', err);
+      });
+
+      let isRefreshing = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!isRefreshing) {
+          isRefreshing = true;
+          window.location.reload();
+        }
       });
     }
 
@@ -348,16 +378,17 @@ class AppController {
         wrapper.config.indicators = JSON.parse(JSON.stringify(newIndicators));
         window.chartManager.applyDataToChart(wrapper, wrapper.candles);
       });
-      this.showToast('ინდიკატორები', 'პარამეტრები შეინახა ყველა 16 ჩარტზე', 'success');
+      this.showToast('ინდიკატორები', `ყველა 16 ჩარტზე შენახულია: Vol=${hasVol ? 'On' : 'Off'}, MACD=${hasMACD ? 'On' : 'Off'}`, 'success');
     } else {
       const wrapper = window.chartManager.charts.get(this.targetChartForIndicators);
       if (wrapper) {
         wrapper.config.indicators = newIndicators;
         window.chartManager.applyDataToChart(wrapper, wrapper.candles);
       }
-      this.showToast('ინდიკატორები', 'პარამეტრები განახლდა', 'success');
+      this.showToast('ინდიკატორები', `ჩარტ ${this.targetChartForIndicators + 1}-ზე განახლდა: Vol=${hasVol ? 'On' : 'Off'}`, 'success');
     }
 
+    this.saveCurrentState();
     this.closeAllModals();
   }
 
@@ -588,7 +619,41 @@ class AppController {
     if (!this.currentWorkspace) return;
     this.currentWorkspace.layout = window.chartManager.activeLayout;
     this.currentWorkspace.crosshairSync = window.chartManager.crosshairSync;
+
+    // Persist active chart configurations (symbol, interval, indicators)
+    const chartConfigs = [];
+    window.chartManager.charts.forEach((wrapper) => {
+      chartConfigs.push(JSON.parse(JSON.stringify(wrapper.config)));
+    });
+    if (chartConfigs.length > 0) {
+      this.currentWorkspace.charts = chartConfigs;
+    }
+
     await window.storageManager.set('workspaces', this.currentWorkspace.id, this.currentWorkspace);
+  }
+
+  async hardResetApp() {
+    if (confirm('ნამდვილად გსურთ ქეშის გასუფთავება და აპლიკაციის თავიდან ჩატვირთვა?')) {
+      try {
+        if ('serviceWorker' in navigator) {
+          const registrations = await navigator.serviceWorker.getRegistrations();
+          for (const reg of registrations) {
+            await reg.unregister();
+          }
+        }
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          for (const key of keys) {
+            await caches.delete(key);
+          }
+        }
+        localStorage.clear();
+        sessionStorage.clear();
+        window.location.reload(true);
+      } catch (e) {
+        window.location.reload(true);
+      }
+    }
   }
 
   /**

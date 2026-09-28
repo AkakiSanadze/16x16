@@ -415,6 +415,7 @@ class ChartManager {
 
     const hasMACD = wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled);
     const hasRSI = wrapper.config.indicators.some((ind) => ind.id === 'rsi' && ind.enabled);
+    const hasVol = wrapper.config.indicators.some((ind) => ind.id === 'volume' && ind.enabled);
 
     if (hasMACD && hasRSI) {
       // 3 separate vertical zones:
@@ -422,10 +423,11 @@ class ChartManager {
       wrapper.chart.priceScale('right').applyOptions({
         scaleMargins: { top: 0.05, bottom: 0.50 }
       });
-      // Volume: bottom of main candle zone
-      wrapper.volumeSeries.priceScale().applyOptions({
-        scaleMargins: { top: 0.38, bottom: 0.50 }
-      });
+      if (hasVol) {
+        wrapper.volumeSeries.priceScale().applyOptions({
+          scaleMargins: { top: 0.38, bottom: 0.50 }
+        });
+      }
       // Zone 2: MACD Pane (0.52 to 0.75)
       wrapper.chart.priceScale('macd_scale').applyOptions({
         scaleMargins: { top: 0.52, bottom: 0.25 }
@@ -440,9 +442,11 @@ class ChartManager {
       wrapper.chart.priceScale('right').applyOptions({
         scaleMargins: { top: 0.05, bottom: 0.32 }
       });
-      wrapper.volumeSeries.priceScale().applyOptions({
-        scaleMargins: { top: 0.55, bottom: 0.32 }
-      });
+      if (hasVol) {
+        wrapper.volumeSeries.priceScale().applyOptions({
+          scaleMargins: { top: 0.55, bottom: 0.32 }
+        });
+      }
       // Zone 2: MACD Pane (0.70 to 0.98)
       wrapper.chart.priceScale('macd_scale').applyOptions({
         scaleMargins: { top: 0.70, bottom: 0.02 }
@@ -453,9 +457,11 @@ class ChartManager {
       wrapper.chart.priceScale('right').applyOptions({
         scaleMargins: { top: 0.05, bottom: 0.32 }
       });
-      wrapper.volumeSeries.priceScale().applyOptions({
-        scaleMargins: { top: 0.55, bottom: 0.32 }
-      });
+      if (hasVol) {
+        wrapper.volumeSeries.priceScale().applyOptions({
+          scaleMargins: { top: 0.55, bottom: 0.32 }
+        });
+      }
       // Zone 2: RSI Pane (0.70 to 0.98)
       wrapper.chart.priceScale('rsi_scale').applyOptions({
         scaleMargins: { top: 0.70, bottom: 0.02 }
@@ -463,11 +469,13 @@ class ChartManager {
     } else {
       // Pure candles (+ optional volume)
       wrapper.chart.priceScale('right').applyOptions({
-        scaleMargins: { top: 0.05, bottom: 0.08 }
+        scaleMargins: { top: 0.05, bottom: hasVol ? 0.15 : 0.05 }
       });
-      wrapper.volumeSeries.priceScale().applyOptions({
-        scaleMargins: { top: 0.82, bottom: 0.02 }
-      });
+      if (hasVol) {
+        wrapper.volumeSeries.priceScale().applyOptions({
+          scaleMargins: { top: 0.82, bottom: 0.02 }
+        });
+      }
     }
   }
 
@@ -499,8 +507,8 @@ class ChartManager {
 
       return `
         <span class="ind-pill ${item.class} ${isEnabled ? 'active' : 'disabled'}"
-              title="დააჭირეთ ${item.label}-ის ჩასართავად/გამოსართავად"
-              onclick="window.chartManager.toggleIndicator(${wrapper.id}, '${item.id}')">
+              title="დააჭირეთ ${item.label}-ის ${isEnabled ? 'გამოსართავად' : 'ჩასართავად'}"
+              onclick="event.stopPropagation(); window.chartManager.toggleIndicator(${wrapper.id}, '${item.id}')">
           ${eyeIcon}
           <span>${item.label}</span>
         </span>
@@ -516,16 +524,69 @@ class ChartManager {
     if (!wrapper) return;
 
     let found = wrapper.config.indicators.find((i) => i.id === indId);
+    let newState = true;
     if (found) {
       found.enabled = !found.enabled;
+      newState = found.enabled;
     } else {
       wrapper.config.indicators.push({ id: indId, enabled: true });
+      newState = true;
     }
 
     this.applyDataToChart(wrapper, wrapper.candles);
     if (window.app && window.app.saveCurrentState) {
       window.app.saveCurrentState();
     }
+
+    const labels = {
+      volume: 'Volume (მოცულობა)',
+      bb: 'Bollinger Bands (20,2)',
+      rsi: 'RSI (14)',
+      macd: 'MACD (12,26,9)'
+    };
+    const title = labels[indId] || indId;
+    if (window.showToast) {
+      window.showToast(title, `${title} ${newState ? 'ჩაირთო ✅' : 'გაითიშა ❌'}`, newState ? 'success' : 'info');
+    }
+  }
+
+  /**
+   * Toggle an indicator across all 16 charts simultaneously
+   */
+  toggleAllChartsIndicator(indId) {
+    let enabledCount = 0;
+    this.charts.forEach((w) => {
+      const found = w.config.indicators.find((i) => i.id === indId);
+      if (found && found.enabled) enabledCount++;
+    });
+
+    const targetState = enabledCount < this.charts.size / 2;
+
+    this.charts.forEach((wrapper) => {
+      let found = wrapper.config.indicators.find((i) => i.id === indId);
+      if (found) {
+        found.enabled = targetState;
+      } else {
+        wrapper.config.indicators.push({ id: indId, enabled: targetState });
+      }
+      this.applyDataToChart(wrapper, wrapper.candles);
+    });
+
+    if (window.app && window.app.saveCurrentState) {
+      window.app.saveCurrentState();
+    }
+
+    const labels = {
+      volume: 'Volume (მოცულობა)',
+      bb: 'Bollinger Bands',
+      rsi: 'RSI',
+      macd: 'MACD'
+    };
+    const title = labels[indId] || indId;
+    if (window.showToast) {
+      window.showToast(title, `ყველა 16 ჩარტზე: ${title} ${targetState ? 'ჩაირთო ✅' : 'გაითიშა ❌'}`, targetState ? 'success' : 'info');
+    }
+    return targetState;
   }
 
   /**
@@ -628,11 +689,13 @@ class ChartManager {
 
     // Volume series (Honors toggle and Clean Mode)
     const hasVol = wrapper.config.indicators.some((ind) => ind.id === 'volume' && ind.enabled);
-    if (hasVol && !this.hideAllIndicators) {
+    const isVolVisible = hasVol && !this.hideAllIndicators;
+    wrapper.volumeSeries.applyOptions({ visible: isVolVisible });
+    if (isVolVisible) {
       const volData = candles.map((c) => ({
         time: c.time,
         value: c.volume,
-        color: c.close >= c.open ? 'rgba(8, 153, 129, 0.4)' : 'rgba(242, 54, 69, 0.4)'
+        color: c.close >= c.open ? 'rgba(38, 166, 154, 0.35)' : 'rgba(239, 83, 80, 0.35)'
       }));
       wrapper.volumeSeries.setData(volData);
     } else {
@@ -643,6 +706,9 @@ class ChartManager {
     if (!this.hideAllIndicators) {
       // 1. Bollinger Bands
       const hasBB = wrapper.config.indicators.some((ind) => ind.id === 'bb' && ind.enabled);
+      wrapper.bbSeries.upper.applyOptions({ visible: hasBB });
+      wrapper.bbSeries.middle.applyOptions({ visible: hasBB });
+      wrapper.bbSeries.lower.applyOptions({ visible: hasBB });
       if (hasBB) {
         const bb = IndicatorsEngine.calculateBollingerBands(candles, 20, 2.0);
         wrapper.bbSeries.upper.setData(bb.upper);
@@ -656,6 +722,7 @@ class ChartManager {
 
       // 2. RSI
       const hasRSI = wrapper.config.indicators.some((ind) => ind.id === 'rsi' && ind.enabled);
+      wrapper.rsiSeries.applyOptions({ visible: hasRSI });
       if (hasRSI) {
         const rsi = IndicatorsEngine.calculateRSI(candles, 14);
         wrapper.rsiSeries.setData(rsi);
@@ -665,6 +732,9 @@ class ChartManager {
 
       // 3. MACD
       const hasMACD = wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled);
+      wrapper.macdSeries.line.applyOptions({ visible: hasMACD });
+      wrapper.macdSeries.signal.applyOptions({ visible: hasMACD });
+      wrapper.macdSeries.hist.applyOptions({ visible: hasMACD });
       if (hasMACD) {
         const macd = IndicatorsEngine.calculateMACD(candles, 12, 26, 9);
         wrapper.macdSeries.line.setData(macd.macd);
@@ -679,12 +749,20 @@ class ChartManager {
       // 4. Custom Pine Script Indicators
       this.reapplyCustomPineScripts(wrapper);
     } else {
-      // Clear all indicators in Clean Mode
+      // Clear and hide all indicators in Clean Mode
+      wrapper.volumeSeries.applyOptions({ visible: false });
       wrapper.volumeSeries.setData([]);
+      wrapper.bbSeries.upper.applyOptions({ visible: false });
+      wrapper.bbSeries.middle.applyOptions({ visible: false });
+      wrapper.bbSeries.lower.applyOptions({ visible: false });
       wrapper.bbSeries.upper.setData([]);
       wrapper.bbSeries.middle.setData([]);
       wrapper.bbSeries.lower.setData([]);
+      wrapper.rsiSeries.applyOptions({ visible: false });
       wrapper.rsiSeries.setData([]);
+      wrapper.macdSeries.line.applyOptions({ visible: false });
+      wrapper.macdSeries.signal.applyOptions({ visible: false });
+      wrapper.macdSeries.hist.applyOptions({ visible: false });
       wrapper.macdSeries.line.setData([]);
       wrapper.macdSeries.signal.setData([]);
       wrapper.macdSeries.hist.setData([]);
@@ -722,7 +800,7 @@ class ChartManager {
       wrapper.volumeSeries.update({
         time: liveCandle.time,
         value: liveCandle.volume,
-        color: liveCandle.close >= liveCandle.open ? 'rgba(8, 153, 129, 0.4)' : 'rgba(242, 54, 69, 0.4)'
+        color: liveCandle.close >= liveCandle.open ? 'rgba(38, 166, 154, 0.35)' : 'rgba(239, 83, 80, 0.35)'
       });
     }
 
