@@ -365,6 +365,279 @@ class IndicatorsEngine {
 
     return { upper, middle, lower };
   }
+
+  /**
+   * Commodity Channel Index (CCI)
+   */
+  static calculateCCI(candles, period = 20, source = 'close') {
+    const results = [];
+    if (!candles || candles.length < period) return results;
+
+    const tpList = candles.map((c) => {
+      const val = typeof c === 'number' ? c : (source === 'close' ? c.close : (c.high + c.low + c.close) / 3);
+      return { time: c.time, val };
+    });
+
+    for (let i = period - 1; i < candles.length; i++) {
+      let sum = 0;
+      for (let j = 0; j < period; j++) {
+        sum += tpList[i - j].val;
+      }
+      const mean = sum / period;
+
+      let devSum = 0;
+      for (let j = 0; j < period; j++) {
+        devSum += Math.abs(tpList[i - j].val - mean);
+      }
+      const meanDev = devSum / period;
+      const cci = meanDev === 0 ? 0 : (tpList[i].val - mean) / (0.015 * meanDev);
+      results.push({ time: candles[i].time, value: cci });
+    }
+    return results;
+  }
+
+  /**
+   * Classic Stochastic Oscillator (%K and %D)
+   */
+  static calculateStochastic(candles, period = 14, smoothK = 3, smoothD = 3) {
+    if (!candles || candles.length < period) return { k: [], d: [] };
+
+    const rawK = [];
+    for (let i = period - 1; i < candles.length; i++) {
+      let highestHigh = -Infinity;
+      let lowestLow = Infinity;
+      for (let j = 0; j < period; j++) {
+        const c = candles[i - j];
+        if (c.high > highestHigh) highestHigh = c.high;
+        if (c.low < lowestLow) lowestLow = c.low;
+      }
+      const currentClose = candles[i].close;
+      const diff = highestHigh - lowestLow;
+      const val = diff === 0 ? 50 : ((currentClose - lowestLow) / diff) * 100;
+      rawK.push({ time: candles[i].time, value: Math.max(0, Math.min(100, val)) });
+    }
+
+    const kList = this.calculateSMA(rawK, smoothK, 'value').map((pt) => ({
+      time: pt.time,
+      value: Math.max(0, Math.min(100, pt.value))
+    }));
+    const dList = this.calculateSMA(kList, smoothD, 'value').map((pt) => ({
+      time: pt.time,
+      value: Math.max(0, Math.min(100, pt.value))
+    }));
+
+    return { k: kList, d: dList };
+  }
+
+  /**
+   * Advanced Multi-Timeframe Fractal Harmonic Indicator
+   * Combines MACD, RSI, CCI, ATR, Fractal Dimension, and XABCD harmonic ratios.
+   */
+  static calculateFractalHarmonic(candles, params = {}) {
+    if (!candles || candles.length < 30) return { oscillator: [], signals: [] };
+
+    const fastLen = params.fastLength || 5;
+    const slowLen = params.slowLength || 20;
+    const sigLen = params.signalLength || 9;
+    const rsiLen = params.rsiLength || 14;
+    const cciLen = params.cciLength || 20;
+    const atrLen = params.atrPeriod || 14;
+    const fib1 = params.fibLevel1 || 0.236;
+    const fib2 = params.fibLevel2 || 0.382;
+    const fib3 = params.fibLevel3 || 0.618;
+
+    const fastEma = this.calculateEMA(candles, fastLen, 'close');
+    const slowEma = this.calculateEMA(candles, slowLen, 'close');
+    const rsiList = this.calculateRSI(candles, rsiLen, 'close');
+    const cciList = this.calculateCCI(candles, cciLen, 'close');
+    const atrList = this.calculateATR(candles, atrLen);
+
+    const fastMap = new Map(fastEma.map((x) => [x.time, x.value]));
+    const slowMap = new Map(slowEma.map((x) => [x.time, x.value]));
+    const rsiMap = new Map(rsiList.map((x) => [x.time, x.value]));
+    const cciMap = new Map(cciList.map((x) => [x.time, x.value]));
+    const atrMap = new Map(atrList.map((x) => [x.time, x.value]));
+
+    const macdSeries = [];
+    candles.forEach((c) => {
+      const f = fastMap.get(c.time);
+      const s = slowMap.get(c.time);
+      if (f !== undefined && s !== undefined) {
+        macdSeries.push({ time: c.time, value: f - s });
+      }
+    });
+    const sigSeries = this.calculateEMA(macdSeries, sigLen, 'value');
+    const sigMap = new Map(sigSeries.map((x) => [x.time, x.value]));
+
+    const calcFD = (arr, idx, length = 20) => {
+      let hh = -Infinity, ll = Infinity;
+      for (let j = 0; j < length; j++) {
+        const v = arr[idx - j];
+        if (v > hh) hh = v;
+        if (v < ll) ll = v;
+      }
+      const range = hh - ll;
+      if (range <= 0) return 1;
+      const hl2 = (hh + ll) / 2;
+      let sum = 0;
+      for (let j = 0; j < length; j++) {
+        sum += Math.abs(arr[idx - j] - hl2);
+      }
+      const ratio = sum / range;
+      return 1 + (Math.log(ratio > 0 ? ratio : 1) / Math.log(length));
+    };
+
+    const closes = candles.map((c) => c.close);
+    const highs = candles.map((c) => c.high);
+    const lows = candles.map((c) => c.low);
+
+    const oscillator = [];
+    const signals = [];
+
+    for (let i = 25; i < candles.length; i++) {
+      const time = candles[i].time;
+      const m = macdSeries.find((x) => x.time === time)?.value;
+      const s = sigMap.get(time);
+      const r = rsiMap.get(time);
+      const c = cciMap.get(time);
+      const a = atrMap.get(time);
+
+      if (m === undefined || s === undefined || r === undefined || c === undefined || !a) continue;
+
+      const fdClose = calcFD(closes, i, 20);
+      const fdHigh = calcFD(highs, i, 20);
+      const fdLow = calcFD(lows, i, 20);
+
+      // Harmonic Pattern Check
+      let harmonicPattern = false;
+      if (i >= 4) {
+        const xab = Math.abs(highs[i - 3] - lows[i - 4]);
+        const abc = Math.abs(lows[i - 2] - highs[i - 3]);
+        const bcd = Math.abs(highs[i - 1] - lows[i - 2]);
+        const xad = Math.abs(closes[i] - lows[i - 4]);
+        if (xab > 0 && abc > 0) {
+          const abRatio = abc / xab;
+          const bcRatio = bcd / abc;
+          const xdRatio = xad / xab;
+          harmonicPattern = abRatio > fib2 && abRatio < fib3 &&
+                            bcRatio > fib1 && bcRatio < fib2 &&
+                            xdRatio > fib2 && xdRatio < fib3;
+        }
+      }
+
+      const oscVal = ((m - s) / a) + ((r - 50) / 10) + (c / 100) + (fdClose - fdHigh);
+      oscillator.push({ time, value: oscVal });
+
+      const longCondition = oscVal > 1 && r < 40 && c < -50 && fdClose > fdHigh && harmonicPattern;
+      const shortCondition = oscVal < -1 && r > 60 && c > 50 && fdClose < fdLow && harmonicPattern;
+
+      if (longCondition) {
+        signals.push({ time, type: 'BUY', value: oscVal, price: candles[i].close });
+      } else if (shortCondition) {
+        signals.push({ time, type: 'SELL', value: oscVal, price: candles[i].close });
+      }
+    }
+
+    return { oscillator, signals };
+  }
+
+  /**
+   * Adaptive EFV Indicator (Energy, Frequency, Vibration)
+   */
+  static calculateAdaptiveEFV(candles, params = {}) {
+    if (!candles || candles.length < 50) {
+      return { composite: [], energy: [], normFreq: [], vib: [], signals: [] };
+    }
+
+    const len = params.length || 21;
+    const shortLen = params.short_length || 9;
+    const longLen = params.long_length || 50;
+
+    // 1. Energy = RSI(length)
+    const rsiList = this.calculateRSI(candles, len, 'close');
+    const rsiMap = new Map(rsiList.map((x) => [x.time, x.value]));
+
+    // 2. Frequency = |change(close, length)| normalized via Stoch
+    const freqRaw = [];
+    for (let i = len; i < candles.length; i++) {
+      const diff = Math.abs(candles[i].close - candles[i - len].close);
+      freqRaw.push({ time: candles[i].time, val: diff });
+    }
+    const normFreqMap = new Map();
+    for (let i = len - 1; i < freqRaw.length; i++) {
+      let minF = Infinity, maxF = -Infinity;
+      for (let j = 0; j < len; j++) {
+        const v = freqRaw[i - j].val;
+        if (v < minF) minF = v;
+        if (v > maxF) maxF = v;
+      }
+      const denom = maxF - minF;
+      const nVal = denom === 0 ? 50 : ((freqRaw[i].val - minF) / denom) * 100;
+      normFreqMap.set(freqRaw[i].time, Math.max(0, Math.min(100, nVal)));
+    }
+
+    // 3. Vibration = Stochastic(close, high, low, length)
+    const stochResult = this.calculateStochastic(candles, len, 1, 1);
+    const vibMap = new Map(stochResult.k.map((x) => [x.time, x.value]));
+
+    // 4. Volatility & Adaptive Weighting
+    const atrList = this.calculateATR(candles, len);
+    const atrMap = new Map(atrList.map((x) => [x.time, x.value]));
+
+    // 5. Trend EMAs
+    const emaShort = this.calculateEMA(candles, shortLen, 'close');
+    const emaLong = this.calculateEMA(candles, longLen, 'close');
+    const shortMap = new Map(emaShort.map((x) => [x.time, x.value]));
+    const longMap = new Map(emaLong.map((x) => [x.time, x.value]));
+
+    const composite = [];
+    const energy = [];
+    const normFreq = [];
+    const vib = [];
+    const signals = [];
+
+    let prevComposite = 50;
+    for (let i = longLen; i < candles.length; i++) {
+      const c = candles[i];
+      const time = c.time;
+      const eVal = rsiMap.get(time) ?? 50;
+      const fVal = normFreqMap.get(time) ?? 50;
+      const vVal = vibMap.get(time) ?? 50;
+      const aVal = atrMap.get(time) || (c.close * 0.02);
+
+      const vol = (aVal / c.close) * 100;
+      const weightEnergy = Math.max(0.3, Math.min(0.7, 0.5 + (vol - 2) / 16));
+      const weightFreq = (1 - weightEnergy) / 2;
+      const weightVib = weightFreq;
+
+      const compVal = Math.max(0, Math.min(100, weightEnergy * eVal + weightFreq * fVal + weightVib * vVal));
+      composite.push({ time, value: compVal });
+      energy.push({ time, value: eVal });
+      normFreq.push({ time, value: fVal });
+      vib.push({ time, value: vVal });
+
+      const sEma = shortMap.get(time) || c.close;
+      const lEma = longMap.get(time) || c.close;
+      const trend = sEma > lEma ? 1 : (sEma < lEma ? -1 : 0);
+
+      const bullCross30 = prevComposite <= 30 && compVal > 30;
+      const bearCross70 = prevComposite >= 70 && compVal < 70;
+
+      if (bullCross30 && trend > 0) {
+        signals.push({ time, type: 'STRONG_BUY', value: compVal, price: c.close });
+      } else if (bearCross70 && trend < 0) {
+        signals.push({ time, type: 'STRONG_SELL', value: compVal, price: c.close });
+      } else if (bullCross30) {
+        signals.push({ time, type: 'BUY', value: compVal, price: c.close });
+      } else if (bearCross70) {
+        signals.push({ time, type: 'SELL', value: compVal, price: c.close });
+      }
+
+      prevComposite = compVal;
+    }
+
+    return { composite, energy, normFreq, vib, signals };
+  }
 }
 
 window.IndicatorsEngine = IndicatorsEngine;

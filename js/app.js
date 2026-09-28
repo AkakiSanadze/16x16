@@ -18,7 +18,7 @@ class AppController {
     if ('caches' in window) {
       caches.keys().then((keys) => {
         keys.forEach((key) => {
-          if (key !== 'multi-chart-16x16-v11') {
+          if (key !== 'multi-chart-16x16-v12') {
             console.log('[Cache] Purging outdated cache:', key);
             caches.delete(key);
           }
@@ -555,6 +555,8 @@ class AppController {
     const hasRSI = wrapper.config.indicators.some((ind) => ind.id === 'rsi' && ind.enabled);
     const hasStochRSI = wrapper.config.indicators.some((ind) => ind.id === 'stochrsi' && ind.enabled);
     const hasMACD = wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled);
+    const hasFractal = wrapper.config.indicators.some((ind) => ind.id === 'fractal' && ind.enabled);
+    const hasAdaptEFV = wrapper.config.indicators.some((ind) => ind.id === 'adptefv' && ind.enabled);
     const hasVol = wrapper.config.indicators.some((ind) => ind.id === 'volume' && ind.enabled);
 
     document.getElementById('ind-bb-chk').checked = hasBB;
@@ -564,6 +566,10 @@ class AppController {
     const stochChk = document.getElementById('ind-stochrsi-chk');
     if (stochChk) stochChk.checked = hasStochRSI;
     document.getElementById('ind-macd-chk').checked = hasMACD;
+    const fractalChk = document.getElementById('ind-fractal-chk');
+    if (fractalChk) fractalChk.checked = hasFractal;
+    const adptefvChk = document.getElementById('ind-adptefv-chk');
+    if (adptefvChk) adptefvChk.checked = hasAdaptEFV;
     document.getElementById('ind-vol-chk').checked = hasVol;
 
     modal.classList.add('open');
@@ -575,6 +581,8 @@ class AppController {
     const hasRSI = document.getElementById('ind-rsi-chk').checked;
     const hasStochRSI = document.getElementById('ind-stochrsi-chk')?.checked || false;
     const hasMACD = document.getElementById('ind-macd-chk').checked;
+    const hasFractal = document.getElementById('ind-fractal-chk')?.checked || false;
+    const hasAdaptEFV = document.getElementById('ind-adptefv-chk')?.checked || false;
     const hasVol = document.getElementById('ind-vol-chk').checked;
 
     const newIndicators = [
@@ -583,6 +591,8 @@ class AppController {
       { id: 'rsi', enabled: hasRSI, params: { length: 14 } },
       { id: 'stochrsi', enabled: hasStochRSI, params: { rsiPeriod: 14, stochPeriod: 14, smoothK: 3, smoothD: 3 } },
       { id: 'macd', enabled: hasMACD, params: { fast: 12, slow: 26, signal: 9 } },
+      { id: 'fractal', enabled: hasFractal, params: {} },
+      { id: 'adptefv', enabled: hasAdaptEFV, params: {} },
       { id: 'volume', enabled: hasVol, params: {} }
     ];
 
@@ -591,7 +601,7 @@ class AppController {
         wrapper.config.indicators = JSON.parse(JSON.stringify(newIndicators));
         window.chartManager.applyDataToChart(wrapper, wrapper.candles);
       });
-      this.showToast('ინდიკატორები', `ყველა 16 ჩარტზე შენახულია (Gauss=${hasGauss ? 'On' : 'Off'}, StochRSI=${hasStochRSI ? 'On' : 'Off'})`, 'success');
+      this.showToast('ინდიკატორები', `ყველა 16 ჩარტზე შენახულია`, 'success');
     } else {
       const wrapper = window.chartManager.charts.get(this.targetChartForIndicators);
       if (wrapper) {

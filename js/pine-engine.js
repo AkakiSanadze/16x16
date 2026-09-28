@@ -151,6 +151,46 @@ const PineRuntime = {
       result[i] = series[i] - series[i - 1];
     }
     return result;
+  },
+
+  cci(series, period = 20) {
+    const result = new Array(series.length).fill(NaN);
+    if (!series || series.length < period) return result;
+    for (let i = period - 1; i < series.length; i++) {
+      let sum = 0;
+      for (let j = 0; j < period; j++) sum += series[i - j];
+      const mean = sum / period;
+      let devSum = 0;
+      for (let j = 0; j < period; j++) devSum += Math.abs(series[i - j] - mean);
+      const meanDev = devSum / period;
+      result[i] = meanDev === 0 ? 0 : (series[i] - mean) / (0.015 * meanDev);
+    }
+    return result;
+  },
+
+  stoch(source, high, low, period = 14) {
+    const srcArr = Array.isArray(source) ? source : new Array(high.length).fill(source);
+    const result = new Array(srcArr.length).fill(NaN);
+    for (let i = period - 1; i < srcArr.length; i++) {
+      let hh = -Infinity, ll = Infinity;
+      for (let j = 0; j < period; j++) {
+        if (high[i - j] > hh) hh = high[i - j];
+        if (low[i - j] < ll) ll = low[i - j];
+      }
+      const diff = hh - ll;
+      result[i] = diff === 0 ? 50 : Math.max(0, Math.min(100, ((srcArr[i] - ll) / diff) * 100));
+    }
+    return result;
+  },
+
+  mfi(hlc3, period = 14) {
+    return this.rsi(hlc3, period);
+  },
+
+  cross(s1, s2) {
+    const r1 = this.crossover(s1, s2);
+    const r2 = this.crossunder(s1, s2);
+    return r1.map((v, i) => v || r2[i]);
   }
 };
 
@@ -208,7 +248,7 @@ class PineEngine {
         if (typeof options === "string") {
           title = options;
         } else if (typeof options === "object") {
-          title = options.title || title;
+          title = options.title || options.arg || title;
           color = options.color || color;
           linewidth = options.linewidth || linewidth;
         }
@@ -221,7 +261,7 @@ class PineEngine {
         let style = "triangleup";
         let location = "belowbar";
         if (typeof options === "object") {
-          title = options.title || title;
+          title = options.title || options.arg || title;
           color = options.color || color;
           style = options.style || style;
           location = options.location || location;
@@ -232,8 +272,10 @@ class PineEngine {
       function hline(price, options = {}) {
         let title = "HLine";
         let color = "#787B86";
-        if (typeof options === "object") {
-          title = options.title || title;
+        if (typeof options === "string") {
+          title = options;
+        } else if (typeof options === "object") {
+          title = options.title || options.arg || title;
           color = options.color || color;
         }
         hlinesList.push({ price, title, color });
@@ -246,6 +288,45 @@ class PineEngine {
       const input_float = (d) => d;
       const input_source = (d) => d;
       const input_color = (d) => d;
+      const na = NaN;
+      const nz = (x, y = 0) => (x === undefined || x === null || isNaN(x) ? y : x);
+      const alertcondition = () => {};
+      const bgcolor = () => {};
+      const bar_index = candles.map((_, i) => i);
+      const color = {
+        red: '#FF5252',
+        green: '#4CAF50',
+        blue: '#2196F3',
+        orange: '#FF9800',
+        purple: '#9C27B0',
+        white: '#FFFFFF',
+        black: '#000000',
+        yellow: '#FFEB3B',
+        gray: '#787B86',
+        new: (c, t) => c
+      };
+      const math = {
+        abs: Math.abs,
+        max: Math.max,
+        min: Math.min,
+        sqrt: Math.sqrt,
+        round: Math.round,
+        floor: Math.floor,
+        ceil: Math.ceil,
+        log: Math.log,
+        pow: Math.pow,
+        sum: (val, len) => (Array.isArray(val) ? val.slice(-len).reduce((a, b) => a + b, 0) : val * (len || 1))
+      };
+      const array = {
+        new_float: (size = 0, initial_value = 0) => new Array(size).fill(initial_value),
+        new_int: (size = 0, initial_value = 0) => new Array(size).fill(initial_value),
+        new_bool: (size = 0, initial_value = false) => new Array(size).fill(initial_value),
+        set: (arr, index, value) => { if (arr) arr[index] = value; },
+        get: (arr, index) => (arr ? arr[index] : 0),
+        push: (arr, value) => { if (arr) arr.push(value); },
+        size: (arr) => (arr ? arr.length : 0),
+        clear: (arr) => { if (arr) arr.length = 0; }
+      };
     \n`;
 
     const bodyLines = [];
@@ -254,6 +335,47 @@ class PineEngine {
       // Skip empty and comments
       if (!l || l.startsWith('//') || l.startsWith('//@')) continue;
       if (l.startsWith('indicator(') || l.startsWith('study(')) continue;
+
+      // Transform plot, plotshape, hline keyword args into option objects
+      l = l.replace(/\b(plot|plotshape|hline)\s*\((.+)\)$/, (match, fnName, argsStr) => {
+        const parts = [];
+        let cur = '', inQuote = false, qChar = '';
+        for (let i = 0; i < argsStr.length; i++) {
+          const ch = argsStr[i];
+          if ((ch === '"' || ch === "'") && argsStr[i - 1] !== '\\') {
+            if (!inQuote) { inQuote = true; qChar = ch; }
+            else if (qChar === ch) { inQuote = false; }
+          }
+          if (ch === ',' && !inQuote) {
+            parts.push(cur.trim());
+            cur = '';
+          } else {
+            cur += ch;
+          }
+        }
+        if (cur.trim()) parts.push(cur.trim());
+
+        if (parts.length <= 1) return match;
+        const firstArg = parts[0];
+        const rest = parts.slice(1);
+        const opts = [];
+        rest.forEach((r) => {
+          const eqIdx = r.indexOf('=');
+          if (eqIdx !== -1) {
+            const k = r.slice(0, eqIdx).trim();
+            const v = r.slice(eqIdx + 1).trim();
+            opts.push(`${k}: ${v}`);
+          } else {
+            opts.push(`title: ${r}`);
+          }
+        });
+        return `${fnName}(${firstArg}, { ${opts.join(', ')} })`;
+      });
+
+      // Replace logical operators
+      l = l.replace(/\band\b/g, '&&')
+           .replace(/\bor\b/g, '||')
+           .replace(/\bnot\b/g, '!');
 
       // Replace Pine input calls
       l = l.replace(/input\.int\s*\(/g, 'input_int(')
@@ -269,13 +391,13 @@ class PineEngine {
       l = l.replace(/\bta\.([a-zA-Z0-9_]+)\s*\(/g, 'PineRuntime.$1(');
 
       // Support v4 without ta. prefix
-      l = l.replace(/(?<!\.)\b(sma|ema|rsi|macd|crossover|crossunder|highest|lowest|change)\s*\(/g, 'PineRuntime.$1(');
+      l = l.replace(/(?<!\.)\b(sma|ema|rsi|macd|crossover|crossunder|highest|lowest|change|cci|stoch|mfi)\s*\(/g, 'PineRuntime.$1(');
 
       // Handle reassignments `:=` to `=`
       l = l.replace(/:\=/g, '=');
 
       // If line is assignment like `varName = ...`, declare with `let ` if not already declared
-      if (/^[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*/.test(l) && !l.startsWith('var ') && !l.startsWith('let ')) {
+      if (/^[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*/.test(l) && !l.startsWith('var ') && !l.startsWith('let ') && !l.startsWith('const ')) {
         l = 'let ' + l;
       }
 
@@ -367,5 +489,6 @@ class PineEngine {
   }
 }
 
+window.PineEngine = PineEngine;
 window.pineEngine = new PineEngine();
 window.PineRuntime = PineRuntime;

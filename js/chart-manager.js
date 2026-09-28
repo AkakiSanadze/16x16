@@ -410,6 +410,34 @@ class ChartManager {
       borderColor: colors.border
     });
 
+    // 8. Fractal Harmonic Oscillator sub-pane series
+    const fractalSeries = chart.addLineSeries({
+      color: '#00E5FF',
+      lineWidth: 1.5,
+      priceScaleId: 'fractal_scale',
+      priceLineVisible: false
+    });
+    chart.priceScale('fractal_scale').applyOptions({
+      borderColor: colors.border
+    });
+
+    // 9. Adaptive EFV (Composite & Energy) sub-pane series
+    const adptefvCompSeries = chart.addLineSeries({
+      color: '#2962FF',
+      lineWidth: 2,
+      priceScaleId: 'adptefv_scale',
+      priceLineVisible: false
+    });
+    const adptefvEnergySeries = chart.addLineSeries({
+      color: '#FF5252',
+      lineWidth: 1,
+      priceScaleId: 'adptefv_scale',
+      priceLineVisible: false
+    });
+    chart.priceScale('adptefv_scale').applyOptions({
+      borderColor: colors.border
+    });
+
     const wrapper = {
       id,
       config,
@@ -421,6 +449,8 @@ class ChartManager {
       rsiSeries,
       stochRsiSeries: { k: stochKSeries, d: stochDSeries },
       macdSeries: { line: macdLineSeries, signal: macdSignalSeries, hist: macdHistSeries },
+      fractalSeries,
+      adptefvSeries: { composite: adptefvCompSeries, energy: adptefvEnergySeries },
       customPineSeries: [],
       horizontalLines: [],
       candles: [],
@@ -496,6 +526,12 @@ class ChartManager {
     if (wrapper.config.indicators.some((ind) => ind.id === 'stochrsi' && ind.enabled)) {
       activeSubPanes.push('stochrsi_scale');
     }
+    if (wrapper.config.indicators.some((ind) => ind.id === 'fractal' && ind.enabled)) {
+      activeSubPanes.push('fractal_scale');
+    }
+    if (wrapper.config.indicators.some((ind) => ind.id === 'adptefv' && ind.enabled)) {
+      activeSubPanes.push('adptefv_scale');
+    }
 
     const count = activeSubPanes.length;
 
@@ -508,51 +544,27 @@ class ChartManager {
           scaleMargins: { top: 0.82, bottom: 0.02 }
         });
       }
-    } else if (count === 1) {
+    } else {
+      const subPaneHeight = Math.min(0.24, 0.65 / count);
+      const totalSubPanesHeight = count * subPaneHeight;
+
       wrapper.chart.priceScale('right').applyOptions({
-        scaleMargins: { top: 0.05, bottom: 0.32 }
+        scaleMargins: { top: 0.05, bottom: totalSubPanesHeight + 0.05 }
       });
       if (hasVol) {
         wrapper.volumeSeries.priceScale().applyOptions({
-          scaleMargins: { top: 0.55, bottom: 0.32 }
+          scaleMargins: { top: Math.max(0.08, 1 - totalSubPanesHeight - 0.22), bottom: totalSubPanesHeight + 0.05 }
         });
       }
-      wrapper.chart.priceScale(activeSubPanes[0]).applyOptions({
-        scaleMargins: { top: 0.70, bottom: 0.02 }
-      });
-    } else if (count === 2) {
-      wrapper.chart.priceScale('right').applyOptions({
-        scaleMargins: { top: 0.05, bottom: 0.50 }
-      });
-      if (hasVol) {
-        wrapper.volumeSeries.priceScale().applyOptions({
-          scaleMargins: { top: 0.38, bottom: 0.50 }
-        });
+      for (let i = 0; i < count; i++) {
+        const topMargin = 1 - (count - i) * subPaneHeight + 0.02;
+        const bottomMargin = (count - 1 - i) * subPaneHeight + 0.02;
+        try {
+          wrapper.chart.priceScale(activeSubPanes[i]).applyOptions({
+            scaleMargins: { top: topMargin, bottom: bottomMargin }
+          });
+        } catch (e) {}
       }
-      wrapper.chart.priceScale(activeSubPanes[0]).applyOptions({
-        scaleMargins: { top: 0.52, bottom: 0.26 }
-      });
-      wrapper.chart.priceScale(activeSubPanes[1]).applyOptions({
-        scaleMargins: { top: 0.76, bottom: 0.02 }
-      });
-    } else if (count >= 3) {
-      wrapper.chart.priceScale('right').applyOptions({
-        scaleMargins: { top: 0.05, bottom: 0.58 }
-      });
-      if (hasVol) {
-        wrapper.volumeSeries.priceScale().applyOptions({
-          scaleMargins: { top: 0.30, bottom: 0.58 }
-        });
-      }
-      wrapper.chart.priceScale(activeSubPanes[0]).applyOptions({
-        scaleMargins: { top: 0.44, bottom: 0.39 }
-      });
-      wrapper.chart.priceScale(activeSubPanes[1]).applyOptions({
-        scaleMargins: { top: 0.63, bottom: 0.20 }
-      });
-      wrapper.chart.priceScale(activeSubPanes[2]).applyOptions({
-        scaleMargins: { top: 0.82, bottom: 0.02 }
-      });
     }
   }
 
@@ -574,7 +586,9 @@ class ChartManager {
       { id: 'gaussian', label: 'Gauss (20,4)', class: 'pill-gaussian' },
       { id: 'rsi', label: 'RSI (14)', class: 'pill-rsi' },
       { id: 'stochrsi', label: 'StochRSI', class: 'pill-stochrsi' },
-      { id: 'macd', label: 'MACD', class: 'pill-macd' }
+      { id: 'macd', label: 'MACD', class: 'pill-macd' },
+      { id: 'fractal', label: 'Fractal', class: 'pill-fractal' },
+      { id: 'adptefv', label: 'AdaptEFV', class: 'pill-adptefv' }
     ];
 
     bar.innerHTML = items.map((item) => {
@@ -623,7 +637,9 @@ class ChartManager {
       gaussian: 'Gaussian Channel (20, 4 poles)',
       rsi: 'RSI (14)',
       stochrsi: 'Stochastic RSI (14, 14, 3, 3)',
-      macd: 'MACD (12,26,9)'
+      macd: 'MACD (12,26,9)',
+      fractal: 'Fractal Harmonic',
+      adptefv: 'Adaptive EFV (AdaptEFV)'
     };
     const title = labels[indId] || indId;
     if (window.showToast) {
@@ -660,8 +676,12 @@ class ChartManager {
     const labels = {
       volume: 'Volume (მოცულობა)',
       bb: 'Bollinger Bands',
+      gaussian: 'Gaussian Channel',
       rsi: 'RSI',
-      macd: 'MACD'
+      stochrsi: 'Stochastic RSI',
+      macd: 'MACD',
+      fractal: 'Fractal Harmonic',
+      adptefv: 'Adaptive EFV'
     };
     const title = labels[indId] || indId;
     if (window.showToast) {
@@ -856,7 +876,67 @@ class ChartManager {
         wrapper.macdSeries.hist.setData([]);
       }
 
-      // 6. Custom Pine Script Indicators
+      // 6. Fractal Harmonic
+      const hasFractal = wrapper.config.indicators.some((ind) => ind.id === 'fractal' && ind.enabled);
+      wrapper.fractalSeries.applyOptions({ visible: hasFractal });
+      let fractalSignals = [];
+      if (hasFractal) {
+        const fh = IndicatorsEngine.calculateFractalHarmonic(candles);
+        wrapper.fractalSeries.setData(fh.oscillator);
+        fractalSignals = fh.signals || [];
+      } else {
+        wrapper.fractalSeries.setData([]);
+      }
+
+      // 7. Adaptive EFV (Energy, Frequency, Vibration)
+      const hasAdaptEFV = wrapper.config.indicators.some((ind) => ind.id === 'adptefv' && ind.enabled);
+      wrapper.adptefvSeries.composite.applyOptions({ visible: hasAdaptEFV });
+      wrapper.adptefvSeries.energy.applyOptions({ visible: hasAdaptEFV });
+      let efvSignals = [];
+      if (hasAdaptEFV) {
+        const efv = IndicatorsEngine.calculateAdaptiveEFV(candles);
+        wrapper.adptefvSeries.composite.setData(efv.composite);
+        wrapper.adptefvSeries.energy.setData(efv.energy);
+        efvSignals = efv.signals || [];
+      } else {
+        wrapper.adptefvSeries.composite.setData([]);
+        wrapper.adptefvSeries.energy.setData([]);
+      }
+
+      // Markers for signals on main series
+      const markers = [];
+      if (hasFractal) {
+        fractalSignals.forEach((s) => {
+          markers.push({
+            time: s.time,
+            position: s.type === 'BUY' ? 'belowBar' : 'aboveBar',
+            color: s.type === 'BUY' ? '#00E676' : '#FF1744',
+            shape: s.type === 'BUY' ? 'arrowUp' : 'arrowDown',
+            text: `Fractal ${s.type}`
+          });
+        });
+      }
+      if (hasAdaptEFV) {
+        efvSignals.forEach((s) => {
+          const isBuy = s.type.includes('BUY');
+          const isStrong = s.type.includes('STRONG');
+          markers.push({
+            time: s.time,
+            position: isBuy ? 'belowBar' : 'aboveBar',
+            color: isStrong ? (isBuy ? '#00E676' : '#FF1744') : (isBuy ? '#26A69A' : '#EF5350'),
+            shape: isBuy ? 'arrowUp' : 'arrowDown',
+            text: isStrong ? (isBuy ? 'Strong BUY' : 'Strong SELL') : (isBuy ? 'BUY' : 'SELL')
+          });
+        });
+      }
+      if (markers.length > 0) {
+        markers.sort((a, b) => a.time - b.time);
+        wrapper.mainSeries.setMarkers(markers);
+      } else if (!wrapper.customPineSeries || wrapper.customPineSeries.length === 0) {
+        wrapper.mainSeries.setMarkers([]);
+      }
+
+      // 8. Custom Pine Script Indicators
       this.reapplyCustomPineScripts(wrapper);
     } else {
       // Clear and hide all indicators in Clean Mode
@@ -886,6 +966,13 @@ class ChartManager {
       wrapper.macdSeries.line.setData([]);
       wrapper.macdSeries.signal.setData([]);
       wrapper.macdSeries.hist.setData([]);
+      wrapper.fractalSeries.applyOptions({ visible: false });
+      wrapper.fractalSeries.setData([]);
+      wrapper.adptefvSeries.composite.applyOptions({ visible: false });
+      wrapper.adptefvSeries.energy.applyOptions({ visible: false });
+      wrapper.adptefvSeries.composite.setData([]);
+      wrapper.adptefvSeries.energy.setData([]);
+      wrapper.mainSeries.setMarkers([]);
     }
 
     // Update indicator pill bar DOM
@@ -1335,6 +1422,8 @@ class ChartManager {
           wrapper.chart.priceScale('macd_scale').applyOptions({ borderColor: colors.border });
           wrapper.chart.priceScale('rsi_scale').applyOptions({ borderColor: colors.border });
           wrapper.chart.priceScale('stochrsi_scale').applyOptions({ borderColor: colors.border });
+          wrapper.chart.priceScale('fractal_scale').applyOptions({ borderColor: colors.border });
+          wrapper.chart.priceScale('adptefv_scale').applyOptions({ borderColor: colors.border });
         } catch (e) {}
       }
     });

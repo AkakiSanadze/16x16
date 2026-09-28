@@ -112,6 +112,38 @@ class ConfluenceRadar {
       }
     }
 
+    if (this.targetIndicator === 'fractal') {
+      const fh = IndicatorsEngine.calculateFractalHarmonic(candles);
+      if (!fh || fh.oscillator.length === 0) return { state: 'neutral', score: 0, reason: 'N/A' };
+      const lastOsc = fh.oscillator[fh.oscillator.length - 1].value;
+      const lastSig = fh.signals && fh.signals.length > 0 ? fh.signals[fh.signals.length - 1] : null;
+      if (lastSig && lastSig.type === 'BUY' && (candles[candles.length - 1].time - lastSig.time < 3600 * 48)) {
+        return { state: 'bullish', score: 1, reason: `Fractal BUY სიგნალი (${lastOsc.toFixed(2)}) 🟢` };
+      } else if (lastSig && lastSig.type === 'SELL' && (candles[candles.length - 1].time - lastSig.time < 3600 * 48)) {
+        return { state: 'bearish', score: -1, reason: `Fractal SELL სიგნალი (${lastOsc.toFixed(2)}) 🔴` };
+      } else if (lastOsc > 0) {
+        return { state: 'bullish', score: 1, reason: `Fractal Osc (${lastOsc.toFixed(2)}) > 0 🟢` };
+      } else {
+        return { state: 'bearish', score: -1, reason: `Fractal Osc (${lastOsc.toFixed(2)}) < 0 🔴` };
+      }
+    }
+
+    if (this.targetIndicator === 'adptefv') {
+      const efv = IndicatorsEngine.calculateAdaptiveEFV(candles);
+      if (!efv || efv.composite.length === 0) return { state: 'neutral', score: 0, reason: 'N/A' };
+      const lastComp = efv.composite[efv.composite.length - 1].value;
+      const lastSig = efv.signals && efv.signals.length > 0 ? efv.signals[efv.signals.length - 1] : null;
+      if (lastSig && lastSig.type.includes('BUY')) {
+        return { state: 'bullish', score: 1, reason: `AdaptEFV ${lastSig.type} (${lastComp.toFixed(1)}) 🟢` };
+      } else if (lastSig && lastSig.type.includes('SELL')) {
+        return { state: 'bearish', score: -1, reason: `AdaptEFV ${lastSig.type} (${lastComp.toFixed(1)}) 🔴` };
+      } else if (lastComp >= 50) {
+        return { state: 'bullish', score: 1, reason: `AdaptEFV Composite (${lastComp.toFixed(1)}) >= 50 🟢` };
+      } else {
+        return { state: 'bearish', score: -1, reason: `AdaptEFV Composite (${lastComp.toFixed(1)}) < 50 🔴` };
+      }
+    }
+
     return { state: 'neutral', score: 0, reason: 'N/A' };
   }
 

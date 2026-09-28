@@ -307,6 +307,85 @@ lowerBand = ta.lowest(low, 10) - atrVal * multiplier
 plot(upperBand, title="Upper Resistance", color="#FF9100", linewidth=1)
 plot(lowerBand, title="Lower Support", color="#00E5FF", linewidth=1)
 `
+      },
+      {
+        id: 'pine-fractal-harmonic',
+        name: 'Fractal Harmonic Indicator',
+        author: 'Custom',
+        code: `//@version=5
+indicator("Advanced Multi-Timeframe Fractal Harmonic Indicator", overlay=false)
+
+// Input parameters
+fastLength = input(5, "Fast EMA Length")
+slowLength = input(20, "Slow EMA Length")
+signalLength = input(9, "Signal Line Length")
+rsiLength = input(14, "RSI Length")
+cciLength = input(20, "CCI Length")
+atrPeriod = input(14, "ATR Period")
+fibLevel1 = input(0.236, "Fibonacci Level 1")
+fibLevel2 = input(0.382, "Fibonacci Level 2")
+fibLevel3 = input(0.618, "Fibonacci Level 3")
+
+// Calculate indicators
+fastEma = ta.ema(close, fastLength)
+slowEma = ta.ema(close, slowLength)
+macd = fastEma - slowEma
+signal = ta.ema(macd, signalLength)
+rsi = ta.rsi(close, rsiLength)
+cci = ta.cci(close, cciLength)
+atr = ta.atr(atrPeriod)
+
+// Calculate custom oscillator
+customOscillator = (macd - signal) / atr + (rsi - 50) / 10 + (cci / 100)
+
+// Generate signals
+longCondition = customOscillator > 1 and rsi < 40 and cci < -50
+shortCondition = customOscillator < -1 and rsi > 60 and cci > 50
+
+plot(customOscillator, title="Custom Oscillator", color="#00E5FF", linewidth=2)
+hline(0, "Zero Line", color="#787B86")
+
+plotshape(longCondition, title="Buy Signal", location="belowbar", color="#00E676", style="triangleup")
+plotshape(shortCondition, title="Sell Signal", location="abovebar", color="#FF1744", style="triangledown")
+`
+      },
+      {
+        id: 'pine-adaptive-efv',
+        name: 'Adaptive EFV (AdaptEFV)',
+        author: 'Custom',
+        code: `//@version=5
+indicator("Adaptive EFV Indicator", shorttitle="AdaptEFV", overlay=false)
+
+length = input.int(21, "Main Length")
+short_length = input.int(9, "Short Length")
+long_length = input.int(50, "Long Length")
+
+// Energy
+energy = ta.rsi(close, length)
+
+// Trend confirmation
+ema_short = ta.ema(close, short_length)
+ema_long = ta.ema(close, long_length)
+trend = ema_short > ema_long ? 1 : -1
+
+// Composite calculation
+composite = energy
+
+// Signals
+bull_signal = ta.crossover(composite, 30)
+bear_signal = ta.crossunder(composite, 70)
+
+strong_bull = bull_signal and trend > 0
+strong_bear = bear_signal and trend < 0
+
+plot(composite, "Composite", color="#2962FF", linewidth=2)
+plot(energy, "Energy", color="#FF5252", linewidth=1)
+hline(70, "Upper Level", color="#787B86")
+hline(30, "Lower Level", color="#787B86")
+
+plotshape(strong_bull, title="Strong Buy", location="belowbar", color="#00E676", style="triangleup")
+plotshape(strong_bear, title="Strong Sell", location="abovebar", color="#FF1744", style="triangledown")
+`
       }
     ];
   }
