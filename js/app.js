@@ -28,7 +28,7 @@ class AppController {
     }
 
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=26').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=27').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
@@ -175,9 +175,20 @@ class AppController {
       const opt = document.createElement('option');
       opt.value = ws.id;
       opt.textContent = ws.name;
-      if (ws.id === this.currentWorkspace.id) opt.selected = true;
+      if (this.currentWorkspace && ws.id === this.currentWorkspace.id) opt.selected = true;
       select.appendChild(opt);
     });
+
+    // Quick direct management action at the end of the dropdown
+    const optDivider = document.createElement('option');
+    optDivider.disabled = true;
+    optDivider.textContent = '──────────';
+    select.appendChild(optDivider);
+
+    const optManage = document.createElement('option');
+    optManage.value = '__MANAGE__';
+    optManage.textContent = '⚙️ სივრცეების მართვა / წაშლა...';
+    select.appendChild(optManage);
   }
 
   setupNavbarEvents() {
@@ -197,6 +208,11 @@ class AppController {
     if (wsSelect) {
       wsSelect.addEventListener('change', async (e) => {
         const selectedId = e.target.value;
+        if (selectedId === '__MANAGE__') {
+          this.renderWorkspaceSelect();
+          this.openWorkspaceModal();
+          return;
+        }
         const target = this.allWorkspaces.find((w) => w.id === selectedId);
         if (target) {
           this.currentWorkspace = target;
@@ -214,6 +230,12 @@ class AppController {
     const btnSaveWs = document.getElementById('btn-save-workspace');
     if (btnSaveWs) {
       btnSaveWs.addEventListener('click', () => this.promptSaveNewWorkspace());
+    }
+
+    // Manage Workspaces button
+    const btnManageWs = document.getElementById('btn-manage-workspaces');
+    if (btnManageWs) {
+      btnManageWs.addEventListener('click', () => this.openWorkspaceModal());
     }
 
     // Crosshair Sync toggle
@@ -1104,8 +1126,264 @@ class AppController {
     await window.storageManager.set('workspaces', newWs.id, newWs);
     this.allWorkspaces.push(newWs);
     this.currentWorkspace = newWs;
+    localStorage.setItem('16x16_active_workspace_id', newWs.id);
     this.renderWorkspaceSelect();
+    this.renderWorkspaceManagerList();
     this.showToast('შენახვა', `სამუშაო სივრცე "${name}" წარმატებით შეინახა!`, 'success');
+  }
+
+  /* ==========================================================================
+     Workspace Manager Suite (Open, Close, Delete, Rename, Overwrite, Backup)
+     ========================================================================== */
+  openWorkspaceModal() {
+    const modal = document.getElementById('modal-workspaces');
+    if (!modal) return;
+    this.renderWorkspaceManagerList();
+    modal.classList.add('open');
+  }
+
+  closeWorkspaceModal() {
+    const modal = document.getElementById('modal-workspaces');
+    if (modal) modal.classList.remove('open');
+  }
+
+  renderWorkspaceManagerList() {
+    const container = document.getElementById('workspace-list-container');
+    const badgeCount = document.getElementById('ws-count-badge');
+    if (!container) return;
+
+    if (badgeCount) badgeCount.textContent = this.allWorkspaces.length;
+    container.innerHTML = '';
+
+    if (this.allWorkspaces.length === 0) {
+      container.innerHTML = `
+        <div style="text-align: center; padding: 28px; color: var(--text-muted); font-size: 13px;">
+          შენახული სივრცეები არ არის. დააჭირეთ "+ მიმდინარე სივრცის შენახვა"
+        </div>
+      `;
+      return;
+    }
+
+    const systemIds = ['btc-16-tf', 'btc-macro-confluence', 'top-16-crypto', 'scalper-focus'];
+
+    this.allWorkspaces.forEach((ws) => {
+      const isActive = this.currentWorkspace && this.currentWorkspace.id === ws.id;
+      const isSystem = systemIds.includes(ws.id);
+      const chartCount = ws.charts ? ws.charts.length : 16;
+      const layout = ws.layout || '4x4';
+
+      const row = document.createElement('div');
+      row.className = `workspace-item-row ${isActive ? 'is-active' : ''}`;
+
+      const activeBadgeHtml = isActive ? '<span class="ws-badge ws-badge-active">✓ აქტიური</span>' : '';
+      const systemBadgeHtml = isSystem ? '<span class="ws-badge ws-badge-system">ქარხნული</span>' : '';
+
+      row.innerHTML = `
+        <div class="ws-info-col">
+          <div class="ws-title-row">
+            <span class="ws-name" title="${ws.name}">${ws.name}</span>
+            ${activeBadgeHtml}
+            <span class="ws-badge ws-badge-layout">${layout}</span>
+            ${systemBadgeHtml}
+          </div>
+          <div class="ws-meta-row">
+            <span>📊 ${chartCount} ჩარტი</span>
+            <span>•</span>
+            <span>${ws.description || (isSystem ? 'სისტემური პრესეტი' : 'მომხმარებლის სივრცე')}</span>
+          </div>
+        </div>
+
+        <div class="ws-actions">
+          ${!isActive ? `
+            <button class="btn-ws-action btn-ws-load" title="ამ სივრცის გახსნა / ჩატვირთვა" onclick="window.app.activateWorkspaceFromModal('${ws.id}')">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              <span>გახსნა</span>
+            </button>
+          ` : ''}
+          <button class="btn-ws-action btn-ws-overwrite" title="მიმდინარე ეკრანის ჩარტებით ამ სივრცის გადაწერა" onclick="window.app.overwriteWorkspace('${ws.id}')">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/></svg>
+            <span>გადაწერა</span>
+          </button>
+          <button class="btn-ws-action" title="სახელის შეცვლა" onclick="window.app.renameWorkspace('${ws.id}')">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
+          </button>
+          <button class="btn-ws-action btn-ws-danger" title="სივრცის წაშლა" onclick="window.app.deleteWorkspace('${ws.id}')">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+          </button>
+        </div>
+      `;
+
+      container.appendChild(row);
+    });
+  }
+
+  async activateWorkspaceFromModal(id) {
+    const target = this.allWorkspaces.find((w) => w.id === id);
+    if (!target) return;
+    this.currentWorkspace = target;
+    localStorage.setItem('16x16_active_workspace_id', target.id);
+    await window.chartManager.initLayout(this.currentWorkspace);
+
+    document.querySelectorAll('.btn-grid-layout').forEach((b) => {
+      b.classList.toggle('active', b.dataset.layout === this.currentWorkspace.layout);
+    });
+
+    this.renderWorkspaceSelect();
+    this.renderWorkspaceManagerList();
+    this.showToast('სივრცე ჩაიტვირთა', `გააქტიურდა: "${target.name}"`, 'success');
+  }
+
+  async renameWorkspace(id) {
+    const ws = this.allWorkspaces.find((w) => w.id === id);
+    if (!ws) return;
+
+    const newName = prompt('შეიყვანეთ ახალი სახელი:', ws.name);
+    if (!newName || !newName.trim() || newName.trim() === ws.name) return;
+
+    ws.name = newName.trim();
+    await window.storageManager.set('workspaces', ws.id, ws);
+
+    this.renderWorkspaceSelect();
+    this.renderWorkspaceManagerList();
+    this.showToast('გადარქმევა', `სივრცეს ეწოდა "${ws.name}"`, 'success');
+  }
+
+  async overwriteWorkspace(id) {
+    const ws = this.allWorkspaces.find((w) => w.id === id);
+    if (!ws) return;
+
+    if (!confirm(`ნამდვილად გსურთ გადააწეროთ სივრცე "${ws.name}" მიმდინარე ეკრანის ჩარტებით?`)) {
+      return;
+    }
+
+    const chartsState = [];
+    window.chartManager.charts.forEach((w, chartId) => {
+      chartsState.push({
+        id: chartId,
+        symbol: w.config.symbol,
+        exchange: w.config.exchange,
+        marketType: w.config.marketType,
+        interval: w.config.interval,
+        chartType: w.config.chartType,
+        indicators: w.config.indicators
+      });
+    });
+
+    ws.charts = chartsState;
+    ws.layout = window.chartManager.activeLayout;
+    ws.crosshairSync = window.chartManager.crosshairSync;
+    ws.updatedAt = Date.now();
+
+    await window.storageManager.set('workspaces', ws.id, ws);
+
+    this.renderWorkspaceSelect();
+    this.renderWorkspaceManagerList();
+    this.showToast('გადაწერა', `სივრცე "${ws.name}" წარმატებით განახლდა მიმდინარე ჩარტებით!`, 'success');
+  }
+
+  async deleteWorkspace(id) {
+    const ws = this.allWorkspaces.find((w) => w.id === id);
+    if (!ws) return;
+
+    if (!confirm(`ნამდვილად გსურთ წაშალოთ სამუშაო სივრცე "${ws.name}"?\n(მოქმედების გაუქმება შეუძლებელია)`)) {
+      return;
+    }
+
+    // Remove from IndexedDB & LocalStorage
+    await window.storageManager.remove('workspaces', id);
+
+    // Filter out from local array
+    this.allWorkspaces = this.allWorkspaces.filter((w) => w.id !== id);
+
+    // If currently active workspace was deleted, fallback safely to first remaining workspace
+    if (this.currentWorkspace && this.currentWorkspace.id === id) {
+      this.currentWorkspace = this.allWorkspaces[0] || null;
+      if (this.currentWorkspace) {
+        localStorage.setItem('16x16_active_workspace_id', this.currentWorkspace.id);
+        await window.chartManager.initLayout(this.currentWorkspace);
+      }
+    }
+
+    this.renderWorkspaceSelect();
+    this.renderWorkspaceManagerList();
+    this.showToast('წაშლა', `სამუშაო სივრცე "${ws.name}" წაიშალა`, 'info');
+  }
+
+  async resetDefaultWorkspaces() {
+    if (!confirm('ნამდვილად გსურთ ქარხნული სივრცეების აღდგენა?\n(თქვენი შექმნილი პერსონალური სივრცეები არ წაიშლება)')) {
+      return;
+    }
+
+    const defaultWorkspaces = window.storageManager.getDefaultWorkspaces();
+    for (const defWs of defaultWorkspaces) {
+      await window.storageManager.set('workspaces', defWs.id, defWs);
+      const existingIdx = this.allWorkspaces.findIndex((w) => w.id === defWs.id);
+      if (existingIdx >= 0) {
+        this.allWorkspaces[existingIdx] = defWs;
+      } else {
+        this.allWorkspaces.unshift(defWs);
+      }
+    }
+
+    this.renderWorkspaceSelect();
+    this.renderWorkspaceManagerList();
+    this.showToast('აღდგენა', 'ქარხნული სივრცეები წარმატებით აღდგა!', 'success');
+  }
+
+  exportWorkspacesJSON() {
+    const data = {
+      app: '16x16 Pro Terminal',
+      version: '1.0',
+      exportedAt: new Date().toISOString(),
+      workspaces: this.allWorkspaces
+    };
+
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `16x16_workspaces_backup_${Date.now()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    this.showToast('Backup', 'სივრცეების სარეზერვო ფაილი ჩამოიტვირთა!', 'success');
+  }
+
+  async handleWorkspaceFileImport(event) {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const importedWorkspaces = Array.isArray(parsed) ? parsed : (parsed.workspaces || []);
+
+      if (!Array.isArray(importedWorkspaces) || importedWorkspaces.length === 0) {
+        alert('არასწორი JSON ფაილი: სამუშაო სივრცეები ვერ მოიძებნა.');
+        return;
+      }
+
+      for (const ws of importedWorkspaces) {
+        if (!ws.id || !ws.name) continue;
+        await window.storageManager.set('workspaces', ws.id, ws);
+        const idx = this.allWorkspaces.findIndex((w) => w.id === ws.id);
+        if (idx >= 0) {
+          this.allWorkspaces[idx] = ws;
+        } else {
+          this.allWorkspaces.push(ws);
+        }
+      }
+
+      this.renderWorkspaceSelect();
+      this.renderWorkspaceManagerList();
+      this.showToast('იმპორტი', `${importedWorkspaces.length} სივრცე წარმატებით შემოვიდა!`, 'success');
+    } catch (err) {
+      console.error('[Import] Failed to parse file:', err);
+      alert('ფაილის წაკითხვის შეცდომა: დარწმუნდით, რომ ფაილი ვალიდური JSON-ია.');
+    } finally {
+      event.target.value = '';
+    }
   }
 
   exportConfigJSON() {

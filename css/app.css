@@ -1217,4 +1217,187 @@ body.theme-oled #btn-quick-theme:hover {
   }
 }
 
+/* ==========================================================================
+   Workspace / Preset Manager Modal Styles
+   ========================================================================== */
+.workspace-list-container {
+  max-height: 380px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.workspace-item-row {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  transition: all 0.2s ease;
+}
+
+.workspace-item-row:hover {
+  border-color: var(--accent-cyan);
+  background: var(--bg-tertiary);
+}
+
+.workspace-item-row.is-active {
+  border-color: #089981;
+  background: rgba(8, 153, 129, 0.08);
+}
+
+.ws-info-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ws-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ws-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-badge {
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+
+.ws-badge-active {
+  background: rgba(8, 153, 129, 0.2);
+  color: #00E676;
+  border: 1px solid rgba(8, 153, 129, 0.4);
+}
+
+.ws-badge-layout {
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-color);
+}
+
+.ws-badge-system {
+  background: rgba(41, 98, 255, 0.15);
+  color: #2962FF;
+  border: 1px solid rgba(41, 98, 255, 0.3);
+}
+
+.ws-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.ws-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-ws-action {
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-ws-action:hover {
+  background: var(--bg-tertiary);
+  border-color: var(--accent-cyan);
+}
+
+.btn-ws-action.btn-ws-load {
+  background: rgba(41, 98, 255, 0.15);
+  border-color: rgba(41, 98, 255, 0.4);
+  color: #2962FF;
+}
+
+.btn-ws-action.btn-ws-load:hover {
+  background: #2962FF;
+  color: #ffffff;
+}
+
+.btn-ws-action.btn-ws-overwrite:hover {
+  border-color: #089981;
+  color: #00E676;
+}
+
+.btn-ws-action.btn-ws-danger {
+  color: var(--color-down);
+}
+
+.btn-ws-action.btn-ws-danger:hover {
+  background: rgba(242, 54, 69, 0.15);
+  border-color: var(--color-down);
+  color: #FF5252;
+}
+
+body.theme-light .workspace-item-row {
+  background: #ffffff;
+  border-color: #d0d7de;
+}
+
+body.theme-light .workspace-item-row:hover {
+  background: #f6f8fa;
+  border-color: #0969da;
+}
+
+body.theme-light .workspace-item-row.is-active {
+  border-color: #089981;
+  background: rgba(8, 153, 129, 0.06);
+}
+
+body.theme-light .btn-ws-action {
+  background: #ffffff;
+  border-color: #d0d7de;
+  color: #1f2328;
+}
+
+body.theme-light .btn-ws-action:hover {
+  background: #f6f8fa;
+  border-color: #0969da;
+}
+
+body.theme-light .btn-ws-action.btn-ws-load {
+  background: rgba(41, 98, 255, 0.1);
+  color: #0969da;
+  border-color: rgba(9, 105, 218, 0.3);
+}
+
+body.theme-light .btn-ws-action.btn-ws-load:hover {
+  background: #0969da;
+  color: #ffffff;
+}
+
 
