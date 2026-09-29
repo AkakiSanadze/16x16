@@ -101,17 +101,38 @@ class AppController {
 
     let needsSave = false;
 
-    // Ensure built-in workspaces always have latest definitions (especially top-16-crypto)
+    // Ensure built-in workspaces always have pristine default definitions
     defaultWorkspaces.forEach((defWs) => {
-      const existing = this.allWorkspaces.find((w) => w.id === defWs.id);
-      if (!existing) {
-        this.allWorkspaces.push(defWs);
+      const idx = this.allWorkspaces.findIndex((w) => w.id === defWs.id);
+      if (idx === -1) {
+        this.allWorkspaces.push(JSON.parse(JSON.stringify(defWs)));
         needsSave = true;
-      } else if (defWs.id === 'top-16-crypto') {
-        const hasOld = existing.charts && existing.charts.some((c) => deprecatedCoins[c.symbol]);
-        if (hasOld) {
-          console.log('[Workspaces] Updating top-16-crypto with latest symbols (PAXG, VVV, DIEM, ATOM, NIGHT)...');
-          existing.charts = JSON.parse(JSON.stringify(defWs.charts));
+      } else {
+        const existing = this.allWorkspaces[idx];
+        let shouldReset = false;
+
+        if (defWs.id === 'top-16-crypto') {
+          // If fewer than 14 distinct symbols (e.g. all became VVVUSDT from past auto-save) or wrong intervals
+          const distinct = new Set(existing.charts?.map((c) => c.symbol));
+          const hasOld = existing.charts && existing.charts.some((c) => deprecatedCoins[c.symbol]);
+          const wrongIntervals = existing.charts && existing.charts.some((c) => c.interval !== '15m');
+          if (distinct.size < 14 || hasOld || wrongIntervals) {
+            shouldReset = true;
+          }
+        } else if (defWs.id === 'btc-16-tf' || defWs.id === 'btc-swing-confluence') {
+          // All charts should be BTCUSDT
+          const nonBtc = existing.charts?.some((c) => c.symbol !== 'BTCUSDT');
+          if (nonBtc) shouldReset = true;
+        } else if (defWs.id === 'scalper-2x2') {
+          if (!existing.charts || existing.charts.length < 4) shouldReset = true;
+        }
+
+        if (shouldReset) {
+          console.log(`[Workspaces] Restoring built-in workspace "${defWs.name}" to factory configuration...`);
+          this.allWorkspaces[idx] = JSON.parse(JSON.stringify(defWs));
+          if (defWs.id === 'top-16-crypto') {
+            this.recoveredTop16 = true;
+          }
           needsSave = true;
         }
       }
@@ -146,16 +167,6 @@ class AppController {
       }
     }
 
-    // Automatic Recovery: Restore top-16-crypto if its intervals were corrupted away from 15m
-    const top16Ws = this.allWorkspaces.find((w) => w.id === 'top-16-crypto');
-    if (top16Ws && top16Ws.charts) {
-      if (top16Ws.charts.some((c) => c.interval !== '15m')) {
-        console.log('[Workspaces] Restoring 15m intervals for top-16-crypto...');
-        top16Ws.charts.forEach((c) => { c.interval = '15m'; });
-        needsSave = true;
-      }
-    }
-
     if (needsSave) {
       for (const ws of this.allWorkspaces) {
         await window.storageManager.set('workspaces', ws.id, ws);
@@ -175,7 +186,11 @@ class AppController {
       const rawSession = localStorage.getItem('16x16_active_session');
       if (rawSession) {
         const session = JSON.parse(rawSession);
-        if (session && session.activeWorkspaceId === this.currentWorkspace.id && Array.isArray(session.charts) && session.charts.length > 0) {
+        const isCorruptedTop16Session = session && session.activeWorkspaceId === 'top-16-crypto' && new Set(session.charts?.map((c) => c.symbol)).size < 14;
+        if (isCorruptedTop16Session || this.recoveredTop16) {
+          localStorage.removeItem('16x16_active_session');
+          startupConfig = this.currentWorkspace;
+        } else if (session && session.activeWorkspaceId === this.currentWorkspace.id && Array.isArray(session.charts) && session.charts.length > 0) {
           startupConfig = session;
         }
       }
@@ -190,6 +205,12 @@ class AppController {
       setTimeout(() => {
         this.showToast('აღდგენა', '«BTC ALL Timeframes»-ის მაღალი ტაიმფრეიმები (1D, 3D, 5D, 1W...) წარმატებით აღდგა! ✅', 'success');
       }, 900);
+    }
+
+    if (this.recoveredTop16) {
+      setTimeout(() => {
+        this.showToast('აღდგენა', '«Top 16 Altcoins»-ის 16 განსხვავებული მონეტა წარმატებით აღდგა! ✅', 'success');
+      }, 1200);
     }
   }
 
@@ -311,6 +332,10 @@ class AppController {
         const tf = btn.dataset.tf;
         const wasActive = btn.classList.contains('active');
 
+        // Close extra timeframe menu if open
+        const menuTf = document.getElementById('global-tf-menu');
+        if (menuTf) menuTf.classList.remove('open');
+
         if (wasActive) {
           // Deselect / Toggle off -> Restore previous MTF intervals!
           btn.classList.remove('active');
@@ -332,6 +357,8 @@ class AppController {
     const btnMtf = document.getElementById('btn-global-mtf');
     if (btnMtf) {
       btnMtf.addEventListener('click', async () => {
+        const menuTf = document.getElementById('global-tf-menu');
+        if (menuTf) menuTf.classList.remove('open');
         document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
         await window.chartManager.restoreMultiTimeframeIntervals();
         if (window.dualScreenManager) window.dualScreenManager.broadcastRestoreMtf();
@@ -342,6 +369,8 @@ class AppController {
     const lblTf = document.getElementById('lbl-global-tf');
     if (lblTf) {
       lblTf.addEventListener('click', async () => {
+        const menuTf = document.getElementById('global-tf-menu');
+        if (menuTf) menuTf.classList.remove('open');
         document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
         await window.chartManager.restoreMultiTimeframeIntervals();
         if (window.dualScreenManager) window.dualScreenManager.broadcastRestoreMtf();
@@ -356,6 +385,12 @@ class AppController {
       btnTfMore.addEventListener('click', (e) => {
         e.stopPropagation();
         menuTf.classList.toggle('open');
+      });
+
+      document.addEventListener('click', (e) => {
+        if (menuTf.classList.contains('open') && !menuTf.contains(e.target) && e.target !== btnTfMore && !btnTfMore.contains(e.target)) {
+          menuTf.classList.remove('open');
+        }
       });
     }
 
