@@ -177,8 +177,13 @@
   <script>
     (function() {
       // Sync theme from opener or localStorage
-      const themes = ['theme-dark', 'theme-light', 'theme-oled'];
-      let currentTheme = localStorage.getItem('16x16_theme') || 'theme-dark';
+      const themes = ['theme-dark', 'theme-oled', 'theme-navy', 'theme-amber', 'theme-light'];
+      let stored = localStorage.getItem('16x16_theme_preference') || localStorage.getItem('16x16_theme') || 'dark';
+      if (stored === 'system') {
+        const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        stored = isDark ? 'dark' : 'light';
+      }
+      let currentTheme = stored.startsWith('theme-') ? stored : `theme-${stored}`;
       document.body.className = currentTheme;
 
       const btnTheme = document.getElementById('btn-toggle-theme');
@@ -187,7 +192,7 @@
           const idx = themes.indexOf(currentTheme);
           currentTheme = themes[(idx + 1) % themes.length];
           document.body.className = currentTheme;
-          localStorage.setItem('16x16_theme', currentTheme);
+          localStorage.setItem('16x16_theme_preference', currentTheme.replace('theme-', ''));
         });
       }
 

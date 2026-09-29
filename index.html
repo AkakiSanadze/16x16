@@ -169,9 +169,9 @@
         </button>
 
         <!-- 1-Click Quick Theme Switcher Button -->
-        <button id="btn-quick-theme" class="btn-nav" title="თემის სწრაფი გადართვა (Dark Slate / OLED / Light)">
-          <span style="font-size: 13px;">🌗</span>
-          <span id="lbl-current-theme" style="font-size: 11px; font-weight: 600;">Dark</span>
+        <button id="btn-quick-theme" class="btn-nav" title="თემის სწრაფი გადართვა (Alt + T)">
+          <span id="ico-current-theme" style="font-size: 13px;">💻</span>
+          <span id="lbl-current-theme" style="font-size: 11px; font-weight: 600;">Auto</span>
         </button>
 
         <!-- Sandwich / Settings Dropdown Menu -->
@@ -183,13 +183,25 @@
           <div class="dropdown-menu sandwich-menu" id="sandwich-menu">
             <div class="sandwich-section-title">🎨 ინტერფეისის თემა</div>
             <div class="sandwich-theme-group">
-              <button class="sandwich-item theme-opt active" data-theme="dark">
+              <button class="sandwich-item theme-opt active" data-theme="system">
+                <span class="dot-indicator dot-system"></span>
+                <span>System (Auto)</span>
+              </button>
+              <button class="sandwich-item theme-opt" data-theme="dark">
                 <span class="dot-indicator dot-dark"></span>
                 <span>Dark Slate</span>
               </button>
               <button class="sandwich-item theme-opt" data-theme="oled">
                 <span class="dot-indicator dot-oled"></span>
                 <span>OLED Black</span>
+              </button>
+              <button class="sandwich-item theme-opt" data-theme="navy">
+                <span class="dot-indicator dot-navy"></span>
+                <span>Midnight Navy</span>
+              </button>
+              <button class="sandwich-item theme-opt" data-theme="amber">
+                <span class="dot-indicator dot-amber"></span>
+                <span>Bloomberg Amber</span>
               </button>
               <button class="sandwich-item theme-opt" data-theme="light">
                 <span class="dot-indicator dot-light"></span>
@@ -198,10 +210,46 @@
             </div>
             <!-- Hidden native select for backwards compatibility -->
             <select id="select-theme" style="display: none;">
+              <option value="system">System (Auto)</option>
               <option value="dark">Dark Slate</option>
               <option value="oled">OLED Black</option>
+              <option value="navy">Midnight Navy</option>
+              <option value="amber">Bloomberg Amber</option>
               <option value="light">Light</option>
             </select>
+
+            <div class="sandwich-divider"></div>
+            <div class="sandwich-section-title">📊 სანთლების ფერები</div>
+            <div class="sandwich-theme-group">
+              <button class="sandwich-item candle-opt active" data-candle-palette="classic" title="Classic Green / Red">
+                <span class="candle-dots">
+                  <span class="candle-dot" style="background-color: #089981;"></span>
+                  <span class="candle-dot" style="background-color: #f23645;"></span>
+                </span>
+                <span>Classic Green / Red</span>
+              </button>
+              <button class="sandwich-item candle-opt" data-candle-palette="neon" title="Neon Cyan / Pink">
+                <span class="candle-dots">
+                  <span class="candle-dot" style="background-color: #00E5FF;"></span>
+                  <span class="candle-dot" style="background-color: #FF1744;"></span>
+                </span>
+                <span>Neon Cyberpunk</span>
+              </button>
+              <button class="sandwich-item candle-opt" data-candle-palette="colorblind" title="Colorblind Blue / Orange">
+                <span class="candle-dots">
+                  <span class="candle-dot" style="background-color: #2962FF;"></span>
+                  <span class="candle-dot" style="background-color: #FF6D00;"></span>
+                </span>
+                <span>Colorblind Blue / Orange</span>
+              </button>
+              <button class="sandwich-item candle-opt" data-candle-palette="monochrome" title="Monochrome White / Slate">
+                <span class="candle-dots">
+                  <span class="candle-dot" style="background-color: #E2E8F0;"></span>
+                  <span class="candle-dot" style="background-color: #475569;"></span>
+                </span>
+                <span>Monochrome White / Slate</span>
+              </button>
+            </div>
 
             <div class="sandwich-divider"></div>
             <div class="sandwich-section-title">💾 კონფიგურაცია & Backup</div>

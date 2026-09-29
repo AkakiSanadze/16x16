@@ -94,9 +94,13 @@ class DualScreenManager {
 
         case 'THEME_SYNC':
           if (window.app) {
-            window.app.applyTheme(data.theme);
-            const sel = document.getElementById('select-theme');
-            if (sel) sel.value = data.theme;
+            window.app.applyTheme(data.theme, false);
+          }
+          break;
+
+        case 'CANDLE_PALETTE_SYNC':
+          if (window.app) {
+            window.app.applyCandlePalette(data.palette, false);
           }
           break;
 
@@ -368,6 +372,10 @@ class DualScreenManager {
 
   broadcastTheme(theme) {
     this.broadcast({ type: 'THEME_SYNC', theme });
+  }
+
+  broadcastCandlePalette(palette) {
+    this.broadcast({ type: 'CANDLE_PALETTE_SYNC', palette });
   }
 
   broadcastRefreshAll() {

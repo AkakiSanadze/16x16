@@ -12,6 +12,7 @@ class ChartManager {
     this.crosshairSync = true;
     this.isSyncingCrosshair = false;
     this.currentTheme = 'dark';
+    this.currentCandlePalette = localStorage.getItem('16x16_candle_palette') || 'classic';
     this.container = document.getElementById('charts-grid');
     this.resizeObserver = null;
     this.activeChartId = 0; // Currently focused chart
@@ -47,6 +48,28 @@ class ChartManager {
         upColor: '#089981',
         downColor: '#f23645'
       };
+    } else if (themeName === 'navy') {
+      return {
+        bg: '#080c16',
+        cardBg: '#0e1526',
+        border: '#1c2b48',
+        text: '#cbd5e1',
+        grid: '#111c33',
+        crosshair: '#38bdf8',
+        upColor: '#089981',
+        downColor: '#f23645'
+      };
+    } else if (themeName === 'amber') {
+      return {
+        bg: '#0a0907',
+        cardBg: '#12100a',
+        border: '#2e2413',
+        text: '#ffb000',
+        grid: '#1a160d',
+        crosshair: '#ffb000',
+        upColor: '#089981',
+        downColor: '#f23645'
+      };
     }
     // Default TradingView dark slate
     return {
@@ -59,6 +82,82 @@ class ChartManager {
       upColor: '#089981',
       downColor: '#f23645'
     };
+  }
+
+  /**
+   * Candle color palettes (Independent from UI theme)
+   */
+  getCandlePaletteColors(paletteName = this.currentCandlePalette) {
+    switch (paletteName) {
+      case 'neon':
+        return {
+          upColor: '#00E5FF',
+          downColor: '#FF1744',
+          volUp: 'rgba(0, 229, 255, 0.4)',
+          volDown: 'rgba(255, 23, 68, 0.4)'
+        };
+      case 'colorblind':
+        return {
+          upColor: '#2962FF',
+          downColor: '#FF6D00',
+          volUp: 'rgba(41, 98, 255, 0.4)',
+          volDown: 'rgba(255, 109, 0, 0.4)'
+        };
+      case 'monochrome':
+        return {
+          upColor: '#E2E8F0',
+          downColor: '#475569',
+          volUp: 'rgba(226, 232, 240, 0.4)',
+          volDown: 'rgba(71, 85, 105, 0.5)'
+        };
+      case 'classic':
+      default:
+        return {
+          upColor: '#089981',
+          downColor: '#f23645',
+          volUp: 'rgba(8, 153, 129, 0.4)',
+          volDown: 'rgba(242, 54, 69, 0.4)'
+        };
+    }
+  }
+
+  /**
+   * Update all charts candle and volume series colors immediately
+   */
+  setCandlePalette(paletteName) {
+    this.currentCandlePalette = paletteName;
+    const p = this.getCandlePaletteColors(paletteName);
+
+    this.charts.forEach((wrapper) => {
+      // 1. Update Candlestick / Heikin-Ashi Series colors
+      if (wrapper.mainSeries && wrapper.config.chartType !== 'line' && wrapper.config.chartType !== 'area') {
+        try {
+          wrapper.mainSeries.applyOptions({
+            upColor: p.upColor,
+            downColor: p.downColor,
+            borderUpColor: p.upColor,
+            borderDownColor: p.downColor,
+            wickUpColor: p.upColor,
+            wickDownColor: p.downColor
+          });
+        } catch (e) {}
+      }
+
+      // 2. Update Volume Series bar colors
+      if (wrapper.volumeSeries && wrapper.candles && wrapper.candles.length > 0) {
+        const hasVol = wrapper.config.indicators.some((ind) => ind.id === 'volume' && ind.enabled);
+        if (hasVol && !this.hideAllIndicators) {
+          try {
+            const volData = wrapper.candles.map((c) => ({
+              time: c.time,
+              value: c.volume || 0,
+              color: c.close >= c.open ? p.volUp : p.volDown
+            }));
+            wrapper.volumeSeries.setData(volData);
+          } catch (e) {}
+        }
+      }
+    });
   }
 
   /**
@@ -319,13 +418,14 @@ class ChartManager {
         lineWidth: 2
       });
     } else {
+      const candleColors = this.getCandlePaletteColors();
       mainSeries = chart.addCandlestickSeries({
-        upColor: colors.upColor,
-        downColor: colors.downColor,
-        borderUpColor: colors.upColor,
-        borderDownColor: colors.downColor,
-        wickUpColor: colors.upColor,
-        wickDownColor: colors.downColor
+        upColor: candleColors.upColor,
+        downColor: candleColors.downColor,
+        borderUpColor: candleColors.upColor,
+        borderDownColor: candleColors.downColor,
+        wickUpColor: candleColors.upColor,
+        wickDownColor: candleColors.downColor
       });
     }
 
@@ -903,10 +1003,11 @@ class ChartManager {
     const isVolVisible = hasVol && !this.hideAllIndicators;
     wrapper.volumeSeries.applyOptions({ visible: isVolVisible });
     if (isVolVisible) {
+      const p = this.getCandlePaletteColors();
       const volData = candles.map((c) => ({
         time: c.time,
         value: c.volume,
-        color: c.close >= c.open ? 'rgba(38, 166, 154, 0.35)' : 'rgba(239, 83, 80, 0.35)'
+        color: c.close >= c.open ? p.volUp : p.volDown
       }));
       wrapper.volumeSeries.setData(volData);
     } else {
@@ -1194,10 +1295,11 @@ class ChartManager {
     const hasVol = wrapper.config.indicators.some((ind) => ind.id === 'volume' && ind.enabled);
     if (hasVol && !this.hideAllIndicators) {
       try {
+        const p = this.getCandlePaletteColors();
         wrapper.volumeSeries.update({
           time: barToUpdate.time,
           value: barToUpdate.volume || 0,
-          color: barToUpdate.close >= barToUpdate.open ? 'rgba(38, 166, 154, 0.35)' : 'rgba(239, 83, 80, 0.35)'
+          color: barToUpdate.close >= barToUpdate.open ? p.volUp : p.volDown
         });
       } catch (e) {}
     }

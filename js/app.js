@@ -10,6 +10,8 @@ class AppController {
     this.targetChartForIndicators = 0;
     this.isZenMode = false;
     this.watchlistApplyMode = localStorage.getItem('mc16_wl_mode') || 'active';
+    this.currentThemePreference = localStorage.getItem('16x16_theme_preference') || 'system';
+    this.currentCandlePalette = localStorage.getItem('16x16_candle_palette') || 'classic';
   }
 
   async init() {
@@ -19,7 +21,7 @@ class AppController {
     if ('caches' in window) {
       caches.keys().then((keys) => {
         keys.forEach((key) => {
-          if (key !== 'multi-chart-16x16-v22') {
+          if (key !== 'multi-chart-16x16-v30') {
             console.log('[Cache] Purging outdated cache:', key);
             caches.delete(key);
           }
@@ -28,7 +30,7 @@ class AppController {
     }
 
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=27').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=30').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
@@ -62,6 +64,7 @@ class AppController {
     this.setupConfluenceRadar();
     this.setupDualScreen();
     this.setupDrawingToolbar();
+    this.initThemeSystem();
 
     // 3. Load Workspaces & Charts
     await this.loadWorkspaces();
@@ -398,12 +401,7 @@ class AppController {
     const btnQuickTheme = document.getElementById('btn-quick-theme');
     if (btnQuickTheme) {
       btnQuickTheme.addEventListener('click', () => {
-        const order = ['dark', 'oled', 'light'];
-        const current = window.chartManager.currentTheme || 'dark';
-        const next = order[(order.indexOf(current) + 1) % order.length];
-        this.applyTheme(next);
-        if (window.dualScreenManager) window.dualScreenManager.broadcastTheme(next);
-        this.showToast('თემა', `გააქტიურდა: ${next.toUpperCase()}`, 'info');
+        this.cycleTheme();
       });
     }
 
@@ -429,8 +427,23 @@ class AppController {
     document.querySelectorAll('.theme-opt').forEach((btn) => {
       btn.addEventListener('click', () => {
         const theme = btn.dataset.theme;
-        this.applyTheme(theme);
-        if (window.dualScreenManager) window.dualScreenManager.broadcastTheme(theme);
+        this.applyTheme(theme, true);
+        if (menuSandwich) menuSandwich.classList.remove('open');
+      });
+    });
+
+    // Sandwich candle palette options
+    document.querySelectorAll('.candle-opt').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const palette = btn.dataset.candlePalette;
+        this.applyCandlePalette(palette, true);
+        const paletteNames = {
+          classic: 'Classic Green / Red',
+          neon: 'Neon Cyberpunk',
+          colorblind: 'Colorblind Blue / Orange',
+          monochrome: 'Monochrome White / Slate'
+        };
+        this.showToast('სანთლების პალიტრა', `გააქტიურდა: ${paletteNames[palette] || palette}`, 'success');
         if (menuSandwich) menuSandwich.classList.remove('open');
       });
     });
@@ -469,8 +482,7 @@ class AppController {
     if (themeSelect) {
       themeSelect.addEventListener('change', (e) => {
         const theme = e.target.value;
-        this.applyTheme(theme);
-        if (window.dualScreenManager) window.dualScreenManager.broadcastTheme(theme);
+        this.applyTheme(theme, true);
       });
     }
 
@@ -660,15 +672,65 @@ class AppController {
     setTimeout(() => window.addEventListener('mousedown', closeHandler), 10);
   }
 
-  applyTheme(theme) {
-    document.body.className = `theme-${theme}`;
-    window.chartManager.setTheme(theme);
+  initThemeSystem() {
+    // 1. Setup OS color scheme change listener
+    if (window.matchMedia) {
+      const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+      const handleSystemThemeChange = () => {
+        if (this.currentThemePreference === 'system') {
+          this.applyTheme('system', false);
+        }
+      };
+      if (mediaQuery.addEventListener) {
+        mediaQuery.addEventListener('change', handleSystemThemeChange);
+      } else if (mediaQuery.addListener) {
+        mediaQuery.addListener(handleSystemThemeChange);
+      }
+    }
+
+    // 2. Apply initial theme preference and candle palette
+    this.applyTheme(this.currentThemePreference, false);
+    this.applyCandlePalette(this.currentCandlePalette, false);
+  }
+
+  applyTheme(theme, broadcast = true) {
+    this.currentThemePreference = theme;
+    localStorage.setItem('16x16_theme_preference', theme);
+
+    let effectiveTheme = theme;
+    let isOsDark = false;
+    if (theme === 'system') {
+      isOsDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      effectiveTheme = isOsDark ? 'dark' : 'light';
+    }
+
+    document.body.className = `theme-${effectiveTheme}`;
+    window.chartManager.setTheme(effectiveTheme);
     const sel = document.getElementById('select-theme');
     if (sel) sel.value = theme;
 
     const lblQuick = document.getElementById('lbl-current-theme');
+    const icoQuick = document.getElementById('ico-current-theme');
     if (lblQuick) {
-      lblQuick.textContent = theme === 'oled' ? 'OLED' : (theme === 'light' ? 'Light' : 'Dark');
+      if (theme === 'system') {
+        lblQuick.textContent = isOsDark ? 'Auto (Dark)' : 'Auto (Light)';
+        if (icoQuick) icoQuick.textContent = '💻';
+      } else if (theme === 'dark') {
+        lblQuick.textContent = 'Dark';
+        if (icoQuick) icoQuick.textContent = '🌙';
+      } else if (theme === 'oled') {
+        lblQuick.textContent = 'OLED';
+        if (icoQuick) icoQuick.textContent = '⬛';
+      } else if (theme === 'navy') {
+        lblQuick.textContent = 'Navy';
+        if (icoQuick) icoQuick.textContent = '🌌';
+      } else if (theme === 'amber') {
+        lblQuick.textContent = 'Amber';
+        if (icoQuick) icoQuick.textContent = '⚡';
+      } else if (theme === 'light') {
+        lblQuick.textContent = 'Light';
+        if (icoQuick) icoQuick.textContent = '☀️';
+      }
     }
 
     document.querySelectorAll('.theme-opt').forEach((btn) => {
@@ -678,11 +740,60 @@ class AppController {
         btn.classList.remove('active');
       }
     });
+
+    if (broadcast && window.dualScreenManager) {
+      window.dualScreenManager.broadcastTheme(theme);
+    }
+  }
+
+  cycleTheme() {
+    const order = ['system', 'dark', 'oled', 'navy', 'amber', 'light'];
+    const current = this.currentThemePreference || 'system';
+    const next = order[(order.indexOf(current) + 1) % order.length];
+    this.applyTheme(next, true);
+
+    const labels = {
+      system: 'SYSTEM AUTO (OS)',
+      dark: 'DARK SLATE',
+      oled: 'OLED BLACK',
+      navy: 'MIDNIGHT NAVY',
+      amber: 'BLOOMBERG AMBER',
+      light: 'LIGHT MODE'
+    };
+    this.showToast('თემა', `გააქტიურდა: ${labels[next] || next.toUpperCase()}`, 'info');
+  }
+
+  applyCandlePalette(palette, broadcast = true) {
+    this.currentCandlePalette = palette;
+    localStorage.setItem('16x16_candle_palette', palette);
+
+    if (window.chartManager) {
+      window.chartManager.setCandlePalette(palette);
+    }
+
+    document.querySelectorAll('.candle-opt').forEach((btn) => {
+      if (btn.dataset.candlePalette === palette) {
+        btn.classList.add('active');
+      } else {
+        btn.classList.remove('active');
+      }
+    });
+
+    if (broadcast && window.dualScreenManager) {
+      window.dualScreenManager.broadcastCandlePalette(palette);
+    }
   }
 
   setupHotkeys() {
     window.addEventListener('keydown', (e) => {
       const isInput = ['input', 'textarea', 'select'].includes(document.activeElement?.tagName?.toLowerCase());
+
+      // Alt + T (or Option + T on Mac): Quick Cycle Theme
+      if (e.altKey && (e.code === 'KeyT' || e.key.toLowerCase() === 't' || e.key === '†')) {
+        e.preventDefault();
+        this.cycleTheme();
+        return;
+      }
 
       // Delete or Backspace deletes active selected drawing
       if ((e.key === 'Delete' || e.key === 'Backspace') && !isInput) {
@@ -1489,6 +1600,13 @@ class AppController {
         }
       }
 
+      if (parsed.theme) {
+        this.applyTheme(parsed.theme, true);
+      }
+      if (parsed.candlePalette) {
+        this.applyCandlePalette(parsed.candlePalette, true);
+      }
+
       this.renderWorkspaceSelect();
       this.renderWorkspaceManagerList();
       this.showToast('იმპორტი', `${importedWorkspaces.length} სივრცე წარმატებით შემოვიდა!`, 'success');
@@ -1505,8 +1623,9 @@ class AppController {
       version: '1.0',
       exportedAt: new Date().toISOString(),
       workspaces: this.allWorkspaces,
-      activeWorkspaceId: this.currentWorkspace.id,
-      theme: window.chartManager.currentTheme
+      activeWorkspaceId: this.currentWorkspace?.id || 'top-16-crypto',
+      theme: this.currentThemePreference || 'system',
+      candlePalette: this.currentCandlePalette || 'classic'
     };
 
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
