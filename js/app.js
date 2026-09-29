@@ -132,6 +132,30 @@ class AppController {
       }
     });
 
+    // Automatic Recovery: Restore "BTC ALL Timeframes" if it was corrupted with small timeframes
+    const btcAllWs = this.allWorkspaces.find((w) => w.id === 'ws_1790614781437' || (w.name && w.name.trim().toLowerCase() === 'btc all timeframes'));
+    if (btcAllWs && btcAllWs.charts && btcAllWs.charts.length > 0) {
+      if (btcAllWs.charts[0].interval === '5m') {
+        console.log('[Workspaces] Restoring original High Timeframes for "BTC ALL Timeframes"...');
+        const highTfs = ['1d', '3d', '5d', '1w', '2w', '1M', '3M', '6M', '6h', '8h', '12h', '1d', '3d', '1w', '1M', '3M'];
+        btcAllWs.charts.forEach((c, idx) => {
+          c.interval = highTfs[idx] || '1d';
+        });
+        this.recoveredBtcAll = true;
+        needsSave = true;
+      }
+    }
+
+    // Automatic Recovery: Restore top-16-crypto if its intervals were corrupted away from 15m
+    const top16Ws = this.allWorkspaces.find((w) => w.id === 'top-16-crypto');
+    if (top16Ws && top16Ws.charts) {
+      if (top16Ws.charts.some((c) => c.interval !== '15m')) {
+        console.log('[Workspaces] Restoring 15m intervals for top-16-crypto...');
+        top16Ws.charts.forEach((c) => { c.interval = '15m'; });
+        needsSave = true;
+      }
+    }
+
     if (needsSave) {
       for (const ws of this.allWorkspaces) {
         await window.storageManager.set('workspaces', ws.id, ws);
@@ -145,25 +169,28 @@ class AppController {
       || this.allWorkspaces.find((w) => w.id === 'btc-16-tf')
       || this.allWorkspaces[0];
 
-    // Self-healing: if current workspace has all 16 charts with identical intervals (e.g. all 1s from previous test or click),
-    // restore the proper distinct multi-timeframe distribution!
-    if (this.currentWorkspace && this.currentWorkspace.charts) {
-      const firstTf = this.currentWorkspace.charts[0]?.interval;
-      const allSame = this.currentWorkspace.charts.every((c) => c.interval === firstTf);
-      if (allSame) {
-        console.log('[Workspaces] Detected all charts with same interval in MTF workspace. Restoring distinct timeframes...');
-        const defWs = defaultWorkspaces.find((w) => w.id === this.currentWorkspace.id) || defaultWorkspaces[0];
-        this.currentWorkspace.charts.forEach((c, idx) => {
-          if (defWs && defWs.charts[idx]) {
-            c.interval = defWs.charts[idx].interval;
-          }
-        });
-        await window.storageManager.set('workspaces', this.currentWorkspace.id, this.currentWorkspace);
+    // Check for saved active session on startup to restore working state seamlessly
+    let startupConfig = this.currentWorkspace;
+    try {
+      const rawSession = localStorage.getItem('16x16_active_session');
+      if (rawSession) {
+        const session = JSON.parse(rawSession);
+        if (session && session.activeWorkspaceId === this.currentWorkspace.id && Array.isArray(session.charts) && session.charts.length > 0) {
+          startupConfig = session;
+        }
       }
+    } catch (e) {
+      console.warn('[Session] Could not read active session:', e);
     }
 
     this.renderWorkspaceSelect();
-    await window.chartManager.initLayout(this.currentWorkspace);
+    await window.chartManager.initLayout(startupConfig);
+
+    if (this.recoveredBtcAll) {
+      setTimeout(() => {
+        this.showToast('აღდგენა', '«BTC ALL Timeframes»-ის მაღალი ტაიმფრეიმები (1D, 3D, 5D, 1W...) წარმატებით აღდგა! ✅', 'success');
+      }, 900);
+    }
   }
 
   renderWorkspaceSelect() {
@@ -218,18 +245,20 @@ class AppController {
           this.currentWorkspace = target;
           localStorage.setItem('16x16_active_workspace_id', target.id);
           await window.chartManager.initLayout(this.currentWorkspace);
+          this.saveActiveSession();
           // Update active grid button
           document.querySelectorAll('.btn-grid-layout').forEach((b) => {
             b.classList.toggle('active', b.dataset.layout === this.currentWorkspace.layout);
           });
+          this.showToast('სივრცე ჩაიტვირთა', `გააქტიურდა: "${target.name}"`, 'info');
         }
       });
     }
 
-    // Save New Workspace button
+    // Save Workspace button (handles update vs save as new)
     const btnSaveWs = document.getElementById('btn-save-workspace');
     if (btnSaveWs) {
-      btnSaveWs.addEventListener('click', () => this.promptSaveNewWorkspace());
+      btnSaveWs.addEventListener('click', () => this.handleSaveWorkspaceButtonClick());
     }
 
     // Manage Workspaces button
@@ -1109,39 +1138,71 @@ class AppController {
     }, 3500);
   }
 
+  async handleSaveWorkspaceButtonClick() {
+    if (!this.currentWorkspace) {
+      return this.promptSaveNewWorkspace();
+    }
+
+    const isCustom = this.currentWorkspace.id && this.currentWorkspace.id.startsWith('ws_');
+    if (!isCustom) {
+      // Built-in preset is protected: save as a new custom workspace
+      return this.promptSaveNewWorkspace();
+    }
+
+    // Custom user workspace: give option to update current or save as new
+    const choice = confirm(
+      `გსურთ მიმდინარე სივრცის "${this.currentWorkspace.name}" განახლება?\n\n` +
+      `• [OK] -> "${this.currentWorkspace.name}" განახლდება მიმდინარე ჩარტებით (გადაწერა)\n` +
+      `• [Cancel] -> ახალ სივრცედ შენახვა (Save As New)`
+    );
+
+    if (choice) {
+      await this.overwriteWorkspace(this.currentWorkspace.id, false);
+    } else {
+      await this.promptSaveNewWorkspace();
+    }
+  }
+
   async promptSaveNewWorkspace() {
-    const name = prompt('შეიყვანეთ სამუშაო სივრცის სახელი:', 'ჩემი სტრატეგია 4x4');
-    if (!name) return;
+    const defaultName = this.currentWorkspace ? `${this.currentWorkspace.name} (ახალი)` : 'ჩემი სტრატეგია 4x4';
+    const name = prompt('შეიყვანეთ ახალი სამუშაო სივრცის სახელი:', defaultName);
+    if (!name || !name.trim()) return;
 
     const chartsState = [];
     window.chartManager.charts.forEach((w, id) => {
-      chartsState.push({
+      const copy = {
         id,
         symbol: w.config.symbol,
         exchange: w.config.exchange,
         marketType: w.config.marketType,
         interval: w.config.interval,
         chartType: w.config.chartType,
-        indicators: w.config.indicators
-      });
+        indicators: JSON.parse(JSON.stringify(w.config.indicators || []))
+      };
+      if (window.chartManager.activeGlobalInterval && window.chartManager.savedMtfIntervals && window.chartManager.savedMtfIntervals.has(id)) {
+        copy.interval = window.chartManager.savedMtfIntervals.get(id);
+      }
+      chartsState.push(copy);
     });
 
     const newWs = {
       id: 'ws_' + Date.now(),
-      name,
+      name: name.trim(),
       description: 'მომხმარებლის შენახული სივრცე',
       layout: window.chartManager.activeLayout,
       crosshairSync: window.chartManager.crosshairSync,
-      charts: chartsState
+      charts: chartsState,
+      createdAt: Date.now()
     };
 
     await window.storageManager.set('workspaces', newWs.id, newWs);
     this.allWorkspaces.push(newWs);
     this.currentWorkspace = newWs;
     localStorage.setItem('16x16_active_workspace_id', newWs.id);
+    this.saveActiveSession();
     this.renderWorkspaceSelect();
     this.renderWorkspaceManagerList();
-    this.showToast('შენახვა', `სამუშაო სივრცე "${name}" წარმატებით შეინახა!`, 'success');
+    this.showToast('შენახვა', `სამუშაო სივრცე "${newWs.name}" წარმატებით შეინახა!`, 'success');
   }
 
   /* ==========================================================================
@@ -1235,6 +1296,7 @@ class AppController {
     this.currentWorkspace = target;
     localStorage.setItem('16x16_active_workspace_id', target.id);
     await window.chartManager.initLayout(this.currentWorkspace);
+    this.saveActiveSession();
 
     document.querySelectorAll('.btn-grid-layout').forEach((b) => {
       b.classList.toggle('active', b.dataset.layout === this.currentWorkspace.layout);
@@ -1260,25 +1322,29 @@ class AppController {
     this.showToast('გადარქმევა', `სივრცეს ეწოდა "${ws.name}"`, 'success');
   }
 
-  async overwriteWorkspace(id) {
+  async overwriteWorkspace(id, needConfirm = true) {
     const ws = this.allWorkspaces.find((w) => w.id === id);
     if (!ws) return;
 
-    if (!confirm(`ნამდვილად გსურთ გადააწეროთ სივრცე "${ws.name}" მიმდინარე ეკრანის ჩარტებით?`)) {
+    if (needConfirm && !confirm(`ნამდვილად გსურთ გადააწეროთ სივრცე "${ws.name}" მიმდინარე ეკრანის ჩარტებით?`)) {
       return;
     }
 
     const chartsState = [];
     window.chartManager.charts.forEach((w, chartId) => {
-      chartsState.push({
+      const copy = {
         id: chartId,
         symbol: w.config.symbol,
         exchange: w.config.exchange,
         marketType: w.config.marketType,
         interval: w.config.interval,
         chartType: w.config.chartType,
-        indicators: w.config.indicators
-      });
+        indicators: JSON.parse(JSON.stringify(w.config.indicators || []))
+      };
+      if (window.chartManager.activeGlobalInterval && window.chartManager.savedMtfIntervals && window.chartManager.savedMtfIntervals.has(chartId)) {
+        copy.interval = window.chartManager.savedMtfIntervals.get(chartId);
+      }
+      chartsState.push(copy);
     });
 
     ws.charts = chartsState;
@@ -1287,6 +1353,7 @@ class AppController {
     ws.updatedAt = Date.now();
 
     await window.storageManager.set('workspaces', ws.id, ws);
+    this.saveActiveSession();
 
     this.renderWorkspaceSelect();
     this.renderWorkspaceManagerList();
@@ -1439,26 +1506,36 @@ class AppController {
     reader.readAsText(file);
   }
 
-  async saveCurrentState() {
-    if (!this.currentWorkspace) return;
-    this.currentWorkspace.layout = window.chartManager.activeLayout;
-    this.currentWorkspace.crosshairSync = window.chartManager.crosshairSync;
+  saveActiveSession() {
+    if (!this.currentWorkspace || !window.chartManager) return;
 
-    // Persist active chart configurations (symbol, interval, indicators)
     const chartConfigs = [];
     window.chartManager.charts.forEach((wrapper, id) => {
       const copy = JSON.parse(JSON.stringify(wrapper.config));
-      // If a global sync interval is active, do NOT destroy the underlying MTF distribution in storage!
+      // If a global sync interval is active, do NOT destroy the underlying MTF distribution in session!
       if (window.chartManager.activeGlobalInterval && window.chartManager.savedMtfIntervals && window.chartManager.savedMtfIntervals.has(id)) {
         copy.interval = window.chartManager.savedMtfIntervals.get(id);
       }
       chartConfigs.push(copy);
     });
-    if (chartConfigs.length > 0) {
-      this.currentWorkspace.charts = chartConfigs;
-    }
 
-    await window.storageManager.set('workspaces', this.currentWorkspace.id, this.currentWorkspace);
+    const sessionState = {
+      activeWorkspaceId: this.currentWorkspace.id,
+      layout: window.chartManager.activeLayout,
+      crosshairSync: window.chartManager.crosshairSync,
+      charts: chartConfigs,
+      updatedAt: Date.now()
+    };
+
+    try {
+      localStorage.setItem('16x16_active_session', JSON.stringify(sessionState));
+    } catch (e) {
+      console.warn('[Session] Could not persist active session:', e);
+    }
+  }
+
+  saveCurrentState() {
+    this.saveActiveSession();
   }
 
   async hardResetApp() {

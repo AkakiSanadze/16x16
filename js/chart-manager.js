@@ -78,7 +78,8 @@ class ChartManager {
     this.container.className = `grid-layout layout-${this.activeLayout}`;
     this.container.innerHTML = '';
 
-    const chartsData = workspaceConfig.charts || [];
+    // Deep clone chartsData to prevent mutating the workspace preset in memory
+    const chartsData = JSON.parse(JSON.stringify(workspaceConfig.charts || []));
 
     for (let i = 0; i < 16; i++) {
       const config = chartsData[i] || {
@@ -1423,23 +1424,25 @@ class ChartManager {
       '3d', '1w', '1M', '3M'
     ];
 
-    // Check if saved intervals exist and aren't all identical
-    let useDefaults = !this.savedMtfIntervals;
-    if (this.savedMtfIntervals) {
+    // Priority 1: Check if saved intervals from previous setGlobalInterval exist
+    let getTargetTf = (id) => defaultIntervals[id % defaultIntervals.length];
+
+    if (this.savedMtfIntervals && this.savedMtfIntervals.size > 0) {
       const vals = [...this.savedMtfIntervals.values()];
-      if (vals.every((v) => v === vals[0])) {
-        useDefaults = true;
+      if (!vals.every((v) => v === vals[0])) {
+        getTargetTf = (id) => this.savedMtfIntervals.get(id) || defaultIntervals[id % defaultIntervals.length];
       }
+    } else if (window.app && window.app.currentWorkspace && Array.isArray(window.app.currentWorkspace.charts)) {
+      // Priority 2: Use current workspace's saved original intervals
+      getTargetTf = (id) => {
+        const c = window.app.currentWorkspace.charts[id];
+        return (c && c.interval) ? c.interval : defaultIntervals[id % defaultIntervals.length];
+      };
     }
 
     const promises = [];
     this.charts.forEach((wrapper, id) => {
-      let targetTf;
-      if (useDefaults) {
-        targetTf = defaultIntervals[id % defaultIntervals.length];
-      } else {
-        targetTf = this.savedMtfIntervals.get(id) || defaultIntervals[id % defaultIntervals.length];
-      }
+      const targetTf = getTargetTf(id);
       promises.push(this.changeChartInterval(id, targetTf, false));
     });
     await Promise.all(promises);
@@ -1447,8 +1450,8 @@ class ChartManager {
     this.savedMtfIntervals = null;
     document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
 
-    if (window.app && window.app.saveCurrentState) {
-      window.app.saveCurrentState();
+    if (window.app && window.app.saveActiveSession) {
+      window.app.saveActiveSession();
     }
   }
 
