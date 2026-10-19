@@ -44,7 +44,21 @@ class ConfluenceRadar {
 
     const candles = wrapper.candles;
     const last = candles[candles.length - 1];
+    const sym = wrapper.config?.symbol || wrapper.symbol;
+    const itv = wrapper.config?.interval || wrapper.interval;
+    const cacheKey = `${sym}_${itv}_${this.targetIndicator}_${candles.length}_${last.time}_${last.close}`;
 
+    if (wrapper._radarCacheKey === cacheKey && wrapper._radarCachedState) {
+      return wrapper._radarCachedState;
+    }
+
+    const state = this._computeChartState(wrapper, candles, last);
+    wrapper._radarCacheKey = cacheKey;
+    wrapper._radarCachedState = state;
+    return state;
+  }
+
+  _computeChartState(wrapper, candles, last) {
     if (this.targetIndicator === 'macd') {
       const macd = IndicatorsEngine.calculateMACD(candles, 12, 26, 9);
       if (!macd || macd.hist.length === 0) return { state: 'neutral', score: 0, reason: 'N/A' };

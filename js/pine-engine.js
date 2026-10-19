@@ -231,6 +231,101 @@ const PineRuntime = {
     const r1 = this.crossover(s1, s2);
     const r2 = this.crossunder(s1, s2);
     return r1.map((v, i) => v || r2[i]);
+  },
+
+  _op(a, op, b) {
+    const isArrA = Array.isArray(a);
+    const isArrB = Array.isArray(b);
+    if (!isArrA && !isArrB) {
+      const na = typeof a === 'boolean' ? (a ? 1 : 0) : a;
+      const nb = typeof b === 'boolean' ? (b ? 1 : 0) : b;
+      switch (op) {
+        case '+': return na + nb;
+        case '-': return na - nb;
+        case '*': return na * nb;
+        case '/': return nb === 0 ? NaN : na / nb;
+        case '%': return na % nb;
+        case '>': return na > nb;
+        case '<': return na < nb;
+        case '>=': return na >= nb;
+        case '<=': return na <= nb;
+        case '==': return na == nb;
+        case '!=': return na != nb;
+        case '&&': return Boolean(a && b);
+        case '||': return Boolean(a || b);
+        default: return NaN;
+      }
+    }
+    const len = isArrA ? a.length : b.length;
+    const res = new Array(len);
+    for (let i = 0; i < len; i++) {
+      const rawA = isArrA ? a[i] : a;
+      const rawB = isArrB ? b[i] : b;
+      if (rawA === undefined || rawB === undefined) {
+        res[i] = NaN;
+        continue;
+      }
+      if (op === '&&' || op === '||') {
+        res[i] = op === '&&' ? Boolean(rawA && rawB) : Boolean(rawA || rawB);
+        continue;
+      }
+      const na = typeof rawA === 'boolean' ? (rawA ? 1 : 0) : rawA;
+      const nb = typeof rawB === 'boolean' ? (rawB ? 1 : 0) : rawB;
+      if (isNaN(na) || isNaN(nb)) {
+        res[i] = NaN;
+        continue;
+      }
+      switch (op) {
+        case '+': res[i] = na + nb; break;
+        case '-': res[i] = na - nb; break;
+        case '*': res[i] = na * nb; break;
+        case '/': res[i] = nb === 0 ? NaN : na / nb; break;
+        case '%': res[i] = na % nb; break;
+        case '>': res[i] = na > nb; break;
+        case '<': res[i] = na < nb; break;
+        case '>=': res[i] = na >= nb; break;
+        case '<=': res[i] = na <= nb; break;
+        case '==': res[i] = na == nb; break;
+        case '!=': res[i] = na != nb; break;
+        default: res[i] = NaN;
+      }
+    }
+    return res;
+  },
+
+  _iff(cond, a, b) {
+    const isArrC = Array.isArray(cond);
+    const isArrA = Array.isArray(a);
+    const isArrB = Array.isArray(b);
+    if (!isArrC && !isArrA && !isArrB) {
+      return cond ? a : b;
+    }
+    const len = isArrC ? cond.length : (isArrA ? a.length : b.length);
+    const res = new Array(len);
+    for (let i = 0; i < len; i++) {
+      const c = isArrC ? cond[i] : cond;
+      const va = isArrA ? a[i] : a;
+      const vb = isArrB ? b[i] : b;
+      res[i] = c ? va : vb;
+    }
+    return res;
+  },
+
+  _ref(series, offset = 1) {
+    if (!Array.isArray(series)) return series;
+    const off = Math.max(0, parseInt(offset) || 1);
+    const res = new Array(series.length).fill(NaN);
+    for (let i = off; i < series.length; i++) {
+      res[i] = series[i - off];
+    }
+    return res;
+  },
+
+  _not(series) {
+    if (Array.isArray(series)) {
+      return series.map((v) => !v);
+    }
+    return !series;
   }
 };
 
@@ -507,6 +602,16 @@ class PineEngine {
         l = 'let ' + l;
       }
 
+      // Vectorize series arithmetic in assignment lines
+      const assignMatch = l.match(/^((?:let\s+|var\s+|const\s+)?[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*)(.+)$/);
+      if (assignMatch) {
+        const prefix = assignMatch[1];
+        const rhs = assignMatch[2].trim();
+        if (!rhs.startsWith('input') && !rhs.startsWith('"') && !rhs.startsWith("'")) {
+          l = prefix + this.transformPineExpression(rhs);
+        }
+      }
+
       bodyLines.push(l);
     }
 
@@ -534,6 +639,206 @@ class PineEngine {
         success: false,
         error: err.message
       };
+    }
+  }
+
+  transformPineExpression(expr) {
+    if (!expr) return expr;
+    expr = expr.trim();
+    if (expr.endsWith(';')) expr = expr.slice(0, -1).trim();
+
+    // 1. Bracket series offset: close[1] -> PineRuntime._ref(close, 1)
+    expr = expr.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\[\s*(\d+)\s*\]/g, 'PineRuntime._ref($1, $2)');
+
+    // 2. Tokenize expression
+    const tokens = [];
+    let i = 0;
+    while (i < expr.length) {
+      const ch = expr[i];
+      if (/\s/.test(ch)) { i++; continue; }
+
+      // Strings
+      if (ch === '"' || ch === "'") {
+        let q = ch, str = ch; i++;
+        while (i < expr.length && expr[i] !== q) {
+          if (expr[i] === '\\') { str += expr[i++]; }
+          str += expr[i++];
+        }
+        str += expr[i++];
+        tokens.push({ type: 'LITERAL', val: str });
+        continue;
+      }
+
+      // 2-character operators
+      const two = expr.slice(i, i + 2);
+      if (['==', '!=', '>=', '<=', '&&', '||'].includes(two)) {
+        tokens.push({ type: 'OP', val: two });
+        i += 2;
+        continue;
+      }
+
+      // Word operators
+      const remaining = expr.slice(i);
+      const wordOpMatch = remaining.match(/^(and|or|not)\b/);
+      if (wordOpMatch) {
+        const op = wordOpMatch[1] === 'and' ? '&&' : (wordOpMatch[1] === 'or' ? '||' : '!');
+        tokens.push({ type: 'OP', val: op });
+        i += wordOpMatch[0].length;
+        continue;
+      }
+
+      // Single character operators & grouping
+      if (['+', '-', '*', '/', '%', '>', '<', '?', ':', '!', '(', ')', ','].includes(ch)) {
+        tokens.push({ type: (ch === '(' || ch === ')' || ch === ',') ? 'PUNCT' : 'OP', val: ch });
+        i++;
+        continue;
+      }
+
+      // Identifiers & Function calls
+      const idMatch = remaining.match(/^[a-zA-Z_][a-zA-Z0-9_.]*/);
+      if (idMatch) {
+        const idStr = idMatch[0];
+        i += idStr.length;
+        if (i < expr.length && expr[i] === '(') {
+          let depth = 1;
+          let fnCallStr = idStr + '(';
+          i++;
+          while (i < expr.length && depth > 0) {
+            const c = expr[i++];
+            fnCallStr += c;
+            if (c === '(') depth++;
+            else if (c === ')') depth--;
+          }
+          tokens.push({ type: 'LITERAL', val: fnCallStr });
+        } else {
+          tokens.push({ type: 'IDENT', val: idStr });
+        }
+        continue;
+      }
+
+      // Numbers
+      const numMatch = remaining.match(/^[0-9]+(?:\.[0-9]+)?/);
+      if (numMatch) {
+        tokens.push({ type: 'LITERAL', val: numMatch[0] });
+        i += numMatch[0].length;
+        continue;
+      }
+
+      // Catch-all
+      tokens.push({ type: 'LITERAL', val: ch });
+      i++;
+    }
+
+    const hasVectorOp = tokens.some((t) => t.type === 'OP' && ['+', '-', '*', '/', '%', '>', '<', '>=', '<=', '==', '!=', '&&', '||', '?'].includes(t.val));
+    if (!hasVectorOp) return expr;
+
+    let pos = 0;
+    const peek = () => tokens[pos];
+    const consume = () => tokens[pos++];
+
+    const parseTernary = () => {
+      let left = parseOr();
+      if (peek() && peek().val === '?') {
+        consume();
+        const trueBranch = parseTernary();
+        if (peek() && peek().val === ':') {
+          consume();
+          const falseBranch = parseTernary();
+          return `PineRuntime._iff(${left}, ${trueBranch}, ${falseBranch})`;
+        }
+      }
+      return left;
+    };
+
+    const parseOr = () => {
+      let left = parseAnd();
+      while (peek() && peek().val === '||') {
+        consume();
+        const right = parseAnd();
+        left = `PineRuntime._op(${left}, '||', ${right})`;
+      }
+      return left;
+    };
+
+    const parseAnd = () => {
+      let left = parseEquality();
+      while (peek() && peek().val === '&&') {
+        consume();
+        const right = parseEquality();
+        left = `PineRuntime._op(${left}, '&&', ${right})`;
+      }
+      return left;
+    };
+
+    const parseEquality = () => {
+      let left = parseRelational();
+      while (peek() && (peek().val === '==' || peek().val === '!=')) {
+        const op = consume().val;
+        const right = parseRelational();
+        left = `PineRuntime._op(${left}, '${op}', ${right})`;
+      }
+      return left;
+    };
+
+    const parseRelational = () => {
+      let left = parseAddSub();
+      while (peek() && ['>', '<', '>=', '<='].includes(peek().val)) {
+        const op = consume().val;
+        const right = parseAddSub();
+        left = `PineRuntime._op(${left}, '${op}', ${right})`;
+      }
+      return left;
+    };
+
+    const parseAddSub = () => {
+      let left = parseMulDiv();
+      while (peek() && (peek().val === '+' || peek().val === '-')) {
+        const op = consume().val;
+        const right = parseMulDiv();
+        left = `PineRuntime._op(${left}, '${op}', ${right})`;
+      }
+      return left;
+    };
+
+    const parseMulDiv = () => {
+      let left = parseUnary();
+      while (peek() && (peek().val === '*' || peek().val === '/' || peek().val === '%')) {
+        const op = consume().val;
+        const right = parseUnary();
+        left = `PineRuntime._op(${left}, '${op}', ${right})`;
+      }
+      return left;
+    };
+
+    const parseUnary = () => {
+      if (peek() && peek().val === '!') {
+        consume();
+        return `PineRuntime._not(${parseUnary()})`;
+      }
+      if (peek() && peek().val === '-') {
+        consume();
+        return `PineRuntime._op(0, '-', ${parseUnary()})`;
+      }
+      return parsePrimary();
+    };
+
+    const parsePrimary = () => {
+      const t = peek();
+      if (!t) return '0';
+      if (t.val === '(') {
+        consume();
+        const inner = parseTernary();
+        if (peek() && peek().val === ')') consume();
+        return inner;
+      }
+      consume();
+      return t.val;
+    };
+
+    try {
+      return parseTernary();
+    } catch (e) {
+      return expr;
     }
   }
 

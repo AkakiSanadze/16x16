@@ -156,7 +156,35 @@ class StorageManager {
   }
 
   getDefaultWorkspaces() {
-    // 16 distinct intervals for BTC Multi-Timeframe default setup
+    // Standard indicators for default setups: Gaussian Channel, MACD, RSI, Volume
+    const defaultIndicators = [
+      { id: 'gaussian', enabled: true, params: { period: 20, poles: 4, mult: 1.414 } },
+      { id: 'macd', enabled: true, params: { fast: 12, slow: 26, signal: 9 } },
+      { id: 'rsi', enabled: true, params: { length: 14 } },
+      { id: 'volume', enabled: true, params: {} }
+    ];
+
+    // 1. Primary Default Preset: BTC Big timeframes (Macro & Swing)
+    const btcBigIntervals = [
+      '1d', '3d', '5d', '1w',
+      '2w', '1M', '3M', '6M',
+      '6h', '8h', '12h', '4h',
+      '2h', '1h', '15m', '5m'
+    ];
+
+    const btcBigCharts = btcBigIntervals.map((interval, i) => ({
+      id: i,
+      symbol: 'BTCUSDT',
+      exchange: 'binance',
+      marketType: 'spot',
+      interval: interval,
+      chartType: 'candlestick',
+      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
+      drawings: [],
+      alerts: []
+    }));
+
+    // 2. 16 distinct intervals for BTC Multi-Timeframe setup (1m -> 3M)
     const btc16Intervals = [
       '1m', '3m', '5m', '15m',
       '30m', '1h', '2h', '4h',
@@ -171,17 +199,12 @@ class StorageManager {
       marketType: 'spot',
       interval: interval,
       chartType: 'candlestick',
-      indicators: [
-        { id: 'bb', enabled: true, params: { length: 20, mult: 2.0 } },
-        { id: 'rsi', enabled: true, params: { length: 14 } },
-        { id: 'macd', enabled: true, params: { fast: 12, slow: 26, signal: 9 } },
-        { id: 'volume', enabled: true, params: {} }
-      ],
+      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
       drawings: [],
       alerts: []
     }));
 
-    // Top 16 crypto watchlist preset
+    // 3. Top 16 crypto watchlist preset
     const top16Coins = [
       { sym: 'BTCUSDT', ex: 'binance' },
       { sym: 'ETHUSDT', ex: 'binance' },
@@ -208,17 +231,20 @@ class StorageManager {
       marketType: 'spot',
       interval: '15m',
       chartType: 'candlestick',
-      indicators: [
-        { id: 'bb', enabled: true, params: { length: 20, mult: 2.0 } },
-        { id: 'rsi', enabled: true, params: { length: 14 } },
-        { id: 'macd', enabled: true, params: { fast: 12, slow: 26, signal: 9 } },
-        { id: 'volume', enabled: true, params: {} }
-      ],
+      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
       drawings: [],
       alerts: []
     }));
 
     return [
+      {
+        id: 'btc-big-tf',
+        name: 'BTC Big timeframes',
+        description: 'BTCUSDT მაკრო და სვინგ ტაიმფრეიმები (1D, 3D, 5D, 1W, 2W, 1M, 3M, 6M...) - Gaussian, MACD & RSI',
+        layout: '4x4',
+        crosshairSync: true,
+        charts: btcBigCharts
+      },
       {
         id: 'btc-16-tf',
         name: 'Bitcoin MTF (16 ტაიმფრეიმი: 1m -> 3M)',
@@ -245,12 +271,7 @@ class StorageManager {
           marketType: 'spot',
           interval,
           chartType: 'candlestick',
-          indicators: [
-            { id: 'bb', enabled: true, params: { length: 20, mult: 2.0 } },
-            { id: 'rsi', enabled: true, params: { length: 14 } },
-            { id: 'macd', enabled: true, params: { fast: 12, slow: 26, signal: 9 } },
-            { id: 'volume', enabled: true, params: {} }
-          ],
+          indicators: JSON.parse(JSON.stringify(defaultIndicators)),
           drawings: [],
           alerts: []
         }))
@@ -270,10 +291,10 @@ class StorageManager {
         layout: '2x2',
         crosshairSync: true,
         charts: [
-          { id: 0, symbol: 'BTCUSDT', exchange: 'binance', marketType: 'spot', interval: '1s', chartType: 'candlestick', indicators: [{ id: 'bb', enabled: true }, { id: 'rsi', enabled: true }, { id: 'volume', enabled: true }], drawings: [], alerts: [] },
-          { id: 1, symbol: 'BTCUSDT', exchange: 'binance', marketType: 'spot', interval: '1m', chartType: 'candlestick', indicators: [{ id: 'bb', enabled: true }, { id: 'rsi', enabled: true }, { id: 'volume', enabled: true }], drawings: [], alerts: [] },
-          { id: 2, symbol: 'ETHUSDT', exchange: 'binance', marketType: 'spot', interval: '1s', chartType: 'candlestick', indicators: [{ id: 'bb', enabled: true }, { id: 'rsi', enabled: true }, { id: 'volume', enabled: true }], drawings: [], alerts: [] },
-          { id: 3, symbol: 'ETHUSDT', exchange: 'binance', marketType: 'spot', interval: '1m', chartType: 'candlestick', indicators: [{ id: 'bb', enabled: true }, { id: 'rsi', enabled: true }, { id: 'volume', enabled: true }], drawings: [], alerts: [] }
+          { id: 0, symbol: 'BTCUSDT', exchange: 'binance', marketType: 'spot', interval: '1s', chartType: 'candlestick', indicators: JSON.parse(JSON.stringify(defaultIndicators)), drawings: [], alerts: [] },
+          { id: 1, symbol: 'BTCUSDT', exchange: 'binance', marketType: 'spot', interval: '1m', chartType: 'candlestick', indicators: JSON.parse(JSON.stringify(defaultIndicators)), drawings: [], alerts: [] },
+          { id: 2, symbol: 'ETHUSDT', exchange: 'binance', marketType: 'spot', interval: '1s', chartType: 'candlestick', indicators: JSON.parse(JSON.stringify(defaultIndicators)), drawings: [], alerts: [] },
+          { id: 3, symbol: 'ETHUSDT', exchange: 'binance', marketType: 'spot', interval: '1m', chartType: 'candlestick', indicators: JSON.parse(JSON.stringify(defaultIndicators)), drawings: [], alerts: [] }
         ]
       }
     ];

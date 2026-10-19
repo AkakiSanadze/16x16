@@ -690,13 +690,31 @@ class DataFeedManager {
       activeExchange = 'bybit';
     }
 
+    if (activeExchange === 'bybit' && interval === '1s') {
+      const fallback1mCallback = (baseCandle) => {
+        callback({
+          ...baseCandle,
+          isSynthetic: true
+        });
+      };
+      return this.subscribeKlines(activeExchange, marketType, symbol, '1m', fallback1mCallback);
+    }
+
     if (['3d', '5d', '2w', '3M', '6M', '1Y', '12M'].includes(interval)) {
       const isDailyAgg = interval === '3d' || interval === '5d';
       const isWeeklyAgg = interval === '2w';
       const baseInterval = isDailyAgg ? '1d' : (isWeeklyAgg ? '1w' : '1M');
 
+      let lastBaseTime = 0;
+      let lastBaseVolume = 0;
       const syntheticCallback = (baseCandle) => {
         const bucketTime = DataFeedManager.getBucketTime(baseCandle.time, interval);
+        const volumeDelta = (baseCandle.time === lastBaseTime)
+          ? Math.max(0, (baseCandle.volume || 0) - lastBaseVolume)
+          : (baseCandle.volume || 0);
+        lastBaseTime = baseCandle.time;
+        lastBaseVolume = baseCandle.volume || 0;
+
         callback({
           time: bucketTime,
           open: baseCandle.open,
@@ -704,6 +722,7 @@ class DataFeedManager {
           low: baseCandle.low,
           close: baseCandle.close,
           volume: baseCandle.volume,
+          volumeDelta,
           isSynthetic: true,
           color: baseCandle.close >= baseCandle.open ? '#089981' : '#f23645'
         });

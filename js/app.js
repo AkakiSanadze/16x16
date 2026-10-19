@@ -30,7 +30,7 @@ class AppController {
     }
 
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=30').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=31').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
@@ -122,10 +122,11 @@ class AppController {
           if (distinct.size < 14 || hasOld || wrongIntervals) {
             shouldReset = true;
           }
-        } else if (defWs.id === 'btc-16-tf' || defWs.id === 'btc-swing-confluence') {
-          // All charts should be BTCUSDT
+        } else if (defWs.id === 'btc-big-tf' || defWs.id === 'btc-16-tf' || defWs.id === 'btc-swing-confluence') {
+          // All charts should be BTCUSDT and have Gaussian Channel enabled
           const nonBtc = existing.charts?.some((c) => c.symbol !== 'BTCUSDT');
-          if (nonBtc) shouldReset = true;
+          const missingGaussian = existing.charts?.some((c) => !c.indicators?.some((ind) => ind.id === 'gaussian' && ind.enabled));
+          if (nonBtc || missingGaussian) shouldReset = true;
         } else if (defWs.id === 'scalper-2x2') {
           if (!existing.charts || existing.charts.length < 4) shouldReset = true;
         }
@@ -176,10 +177,15 @@ class AppController {
       }
     }
 
-    // Default workspace: respect last active workspace or fallback to top-16-crypto / btc-16-tf
-    const lastActiveId = localStorage.getItem('16x16_active_workspace_id');
+    // Default workspace: respect user preference, fallback to btc-big-tf (BTC Big timeframes)
+    let lastActiveId = localStorage.getItem('16x16_active_workspace_id');
+    // If previously saved to legacy top-16-crypto, automatically transition to btc-big-tf
+    if (lastActiveId === 'top-16-crypto') {
+      lastActiveId = 'btc-big-tf';
+      localStorage.setItem('16x16_active_workspace_id', 'btc-big-tf');
+    }
     this.currentWorkspace = (lastActiveId && this.allWorkspaces.find((w) => w.id === lastActiveId))
-      || this.allWorkspaces.find((w) => w.id === 'top-16-crypto')
+      || this.allWorkspaces.find((w) => w.id === 'btc-big-tf')
       || this.allWorkspaces.find((w) => w.id === 'btc-16-tf')
       || this.allWorkspaces[0];
 
@@ -190,7 +196,8 @@ class AppController {
       if (rawSession) {
         const session = JSON.parse(rawSession);
         const isCorruptedTop16Session = session && session.activeWorkspaceId === 'top-16-crypto' && new Set(session.charts?.map((c) => c.symbol)).size < 14;
-        if (isCorruptedTop16Session || this.recoveredTop16) {
+        const isLegacyTop16Session = session && session.activeWorkspaceId === 'top-16-crypto';
+        if (isCorruptedTop16Session || isLegacyTop16Session || this.recoveredTop16) {
           localStorage.removeItem('16x16_active_session');
           startupConfig = this.currentWorkspace;
         } else if (session && session.activeWorkspaceId === this.currentWorkspace.id && Array.isArray(session.charts) && session.charts.length > 0) {
@@ -1218,20 +1225,27 @@ class AppController {
       listEl.appendChild(row);
     });
 
-    // Make charts drag-and-drop targets
-    document.querySelectorAll('.chart-cell').forEach((cell) => {
-      cell.addEventListener('dragover', (e) => e.preventDefault());
-      cell.addEventListener('drop', (e) => {
+    // Make charts drag-and-drop targets using event delegation
+    const gridContainer = document.getElementById('charts-grid');
+    if (gridContainer && !gridContainer._wlDropDelegated) {
+      gridContainer._wlDropDelegated = true;
+      gridContainer.addEventListener('dragover', (e) => {
+        const cell = e.target.closest('.chart-cell');
+        if (cell) e.preventDefault();
+      });
+      gridContainer.addEventListener('drop', (e) => {
+        const cell = e.target.closest('.chart-cell');
+        if (!cell) return;
         e.preventDefault();
         const sym = e.dataTransfer.getData('text/plain');
-        const chartId = parseInt(cell.dataset.chartId);
+        const chartId = parseInt(cell.dataset.chartId !== undefined ? cell.dataset.chartId : cell.id?.replace('chart-cell-', ''));
         if (sym && !isNaN(chartId)) {
           const ex = (sym === 'VVVUSDT' || sym === 'VVV') ? 'bybit' : ((sym === 'DIEMUSDT' || sym === 'DIEM') ? 'dex' : 'binance');
           window.chartManager.changeChartSymbol(chartId, sym, ex, 'spot');
           this.showToast('ჩარტი ' + (chartId + 1), `${sym} დაყენდა ჩარტზე`, 'info');
         }
       });
-    });
+    }
   }
 
   /**
@@ -1383,7 +1397,7 @@ class AppController {
       return;
     }
 
-    const systemIds = ['btc-16-tf', 'btc-macro-confluence', 'top-16-crypto', 'scalper-focus'];
+    const systemIds = ['btc-16-tf', 'btc-swing-confluence', 'btc-macro-confluence', 'top-16-crypto', 'scalper-2x2', 'scalper-focus'];
 
     this.allWorkspaces.forEach((ws) => {
       const isActive = this.currentWorkspace && this.currentWorkspace.id === ws.id;
@@ -1396,41 +1410,54 @@ class AppController {
 
       const activeBadgeHtml = isActive ? '<span class="ws-badge ws-badge-active">✓ აქტიური</span>' : '';
       const systemBadgeHtml = isSystem ? '<span class="ws-badge ws-badge-system">ქარხნული</span>' : '';
+      const safeName = this.escapeHtml(ws.name);
+      const safeDesc = this.escapeHtml(ws.description || (isSystem ? 'სისტემური პრესეტი' : 'მომხმარებლის სივრცე'));
 
       row.innerHTML = `
         <div class="ws-info-col">
           <div class="ws-title-row">
-            <span class="ws-name" title="${ws.name}">${ws.name}</span>
+            <span class="ws-name" title="${safeName}">${safeName}</span>
             ${activeBadgeHtml}
-            <span class="ws-badge ws-badge-layout">${layout}</span>
+            <span class="ws-badge ws-badge-layout">${this.escapeHtml(layout)}</span>
             ${systemBadgeHtml}
           </div>
           <div class="ws-meta-row">
             <span>📊 ${chartCount} ჩარტი</span>
             <span>•</span>
-            <span>${ws.description || (isSystem ? 'სისტემური პრესეტი' : 'მომხმარებლის სივრცე')}</span>
+            <span>${safeDesc}</span>
           </div>
         </div>
 
         <div class="ws-actions">
           ${!isActive ? `
-            <button class="btn-ws-action btn-ws-load" title="ამ სივრცის გახსნა / ჩატვირთვა" onclick="window.app.activateWorkspaceFromModal('${ws.id}')">
+            <button class="btn-ws-action btn-ws-load" data-ws-action="activate" title="ამ სივრცის გახსნა / ჩატვირთვა">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
               <span>გახსნა</span>
             </button>
           ` : ''}
-          <button class="btn-ws-action btn-ws-overwrite" title="მიმდინარე ეკრანის ჩარტებით ამ სივრცის გადაწერა" onclick="window.app.overwriteWorkspace('${ws.id}')">
+          <button class="btn-ws-action btn-ws-overwrite" data-ws-action="overwrite" title="მიმდინარე ეკრანის ჩარტებით ამ სივრცის გადაწერა">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/></svg>
             <span>გადაწერა</span>
           </button>
-          <button class="btn-ws-action" title="სახელის შეცვლა" onclick="window.app.renameWorkspace('${ws.id}')">
+          <button class="btn-ws-action" data-ws-action="rename" title="სახელის შეცვლა">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
           </button>
-          <button class="btn-ws-action btn-ws-danger" title="სივრცის წაშლა" onclick="window.app.deleteWorkspace('${ws.id}')">
+          <button class="btn-ws-action btn-ws-danger" data-ws-action="delete" title="სივრცის წაშლა">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
           </button>
         </div>
       `;
+
+      row.querySelectorAll('[data-ws-action]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const action = btn.dataset.wsAction;
+          if (action === 'activate') this.activateWorkspaceFromModal(ws.id);
+          else if (action === 'overwrite') this.overwriteWorkspace(ws.id);
+          else if (action === 'rename') this.renameWorkspace(ws.id);
+          else if (action === 'delete') this.deleteWorkspace(ws.id);
+        });
+      });
 
       container.appendChild(row);
     });
@@ -1709,9 +1736,9 @@ class AppController {
         }
         localStorage.clear();
         sessionStorage.clear();
-        window.location.reload(true);
+        window.location.reload();
       } catch (e) {
-        window.location.reload(true);
+        window.location.reload();
       }
     }
   }
@@ -1863,6 +1890,22 @@ class AppController {
         `;
         tableBody.appendChild(tr);
       });
+    }
+  }
+
+  escapeHtml(str) {
+    if (!str) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  toggleCleanMode() {
+    if (window.chartManager) {
+      window.chartManager.toggleCleanMode();
     }
   }
 }

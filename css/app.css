@@ -9,6 +9,7 @@
   --text-secondary: #8b949e;
   --text-muted: #57606a;
   --accent-blue: #2962FF;
+  --color-primary: #2962FF;
   --accent-cyan: #00E5FF;
   --color-up: #089981;
   --color-down: #f23645;
@@ -291,15 +292,34 @@ html, body {
   padding: 0 10px;
   position: relative;
   z-index: 1500;
-  gap: 10px;
+  gap: 8px;
   overflow: visible !important;
+  width: 100%;
+  box-sizing: border-box;
 }
 
-.nav-left, .nav-center, .nav-right {
+.nav-left {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.nav-center {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.nav-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 
 .logo-brand {
@@ -1057,6 +1077,7 @@ body.zen-mode .main-wrapper {
 /* Sandwich / Settings Dropdown */
 .sandwich-dropdown {
   position: relative;
+  flex-shrink: 0;
 }
 
 .btn-sandwich {
@@ -1071,6 +1092,7 @@ body.zen-mode .main-wrapper {
   gap: 6px;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-sandwich:hover {
@@ -1089,6 +1111,8 @@ body.zen-mode .main-wrapper {
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.75);
   padding: 8px;
   min-width: 230px;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
   display: none;
   z-index: 5000;
 }
@@ -1539,6 +1563,133 @@ body.theme-light .btn-ws-action.btn-ws-load {
 body.theme-light .btn-ws-action.btn-ws-load:hover {
   background: #0969da;
   color: #ffffff;
+}
+
+/* ===================================================================
+   Responsive Top Navbar Breakpoints (Screens between 769px and 1650px)
+   Prevents navbar overflow, button clipping, and ensures menu visibility
+   =================================================================== */
+
+@media (max-width: 1650px) {
+  .top-navbar {
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .nav-left, .nav-center, .nav-right {
+    gap: 4px;
+  }
+  .btn-nav {
+    padding: 3.5px 6px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .btn-grid-layout {
+    padding: 2.5px 5px;
+    font-size: 10px;
+  }
+  .btn-global-tf {
+    padding: 2.5px 5px;
+    font-size: 10px;
+  }
+  #select-workspace {
+    max-width: 125px;
+    font-size: 11px;
+    padding: 3px 5px;
+  }
+}
+
+@media (max-width: 1480px) {
+  /* Hide non-essential button text labels, keeping crisp SVG icons & tooltips */
+  #btn-save-workspace span,
+  #btn-manage-workspaces span,
+  #btn-dual-screen span,
+  #btn-clean-mode span,
+  #btn-toggle-watchlist span,
+  #lbl-global-tf {
+    display: none;
+  }
+  #btn-open-pine span {
+    font-size: 10px;
+  }
+  #btn-toggle-global-vol span {
+    font-size: 10px;
+  }
+  #btn-toggle-global-vpvr span {
+    font-size: 10px;
+  }
+  #btn-toggle-global-tpo span {
+    font-size: 10px;
+  }
+  .radar-pill-btn {
+    padding: 3px 6px;
+    font-size: 10px;
+  }
+  #radar-summary-text {
+    max-width: 85px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 1300px) {
+  #btn-open-pine span,
+  #btn-quick-theme #lbl-current-theme,
+  #btn-toggle-global-vol span,
+  #btn-toggle-global-vpvr span,
+  #btn-toggle-global-tpo span {
+    display: none;
+  }
+  #btn-quick-theme {
+    padding: 3.5px 6px;
+  }
+  #select-workspace {
+    max-width: 110px;
+  }
+  #radar-summary-text {
+    max-width: 65px;
+  }
+  .btn-grid-layout[data-layout="2x4"],
+  .btn-grid-layout[data-layout="3x3"] {
+    display: none;
+  }
+}
+
+@media (max-width: 1150px) {
+  /* Redundant global indicators hidden from top navbar on compact screens (available via chart header & menu) */
+  #btn-toggle-global-vol,
+  #btn-toggle-global-vpvr,
+  #btn-toggle-global-tpo {
+    display: none;
+  }
+  #radar-summary-text {
+    display: none;
+  }
+  .radar-pill-btn {
+    padding: 3px 6px;
+  }
+  .toggle-label span {
+    display: none;
+  }
+  #select-workspace {
+    max-width: 95px;
+  }
+  .global-tf-bar button[data-tf="15m"],
+  .global-tf-bar button[data-tf="4h"] {
+    display: none;
+  }
+}
+
+@media (max-width: 950px) {
+  #btn-dual-screen {
+    display: none;
+  }
+  .btn-grid-layout:not([data-layout="1x1"]):not([data-layout="2x2"]):not([data-layout="4x4"]) {
+    display: none;
+  }
+  #select-workspace {
+    max-width: 85px;
+  }
 }
 
 

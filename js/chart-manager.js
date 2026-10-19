@@ -189,10 +189,10 @@ class ChartManager {
         interval: '15m',
         chartType: 'candlestick',
         indicators: [
-          { id: 'bb', enabled: true },
-          { id: 'rsi', enabled: true },
-          { id: 'macd', enabled: true },
-          { id: 'volume', enabled: true }
+          { id: 'gaussian', enabled: true, params: { period: 20, poles: 4, mult: 1.414 } },
+          { id: 'rsi', enabled: true, params: { length: 14 } },
+          { id: 'macd', enabled: true, params: { fast: 12, slow: 26, signal: 9 } },
+          { id: 'volume', enabled: true, params: {} }
         ],
         drawings: []
       };
@@ -834,7 +834,7 @@ class ChartManager {
   /**
    * Toggle an indicator across all 16 charts simultaneously
    */
-  toggleAllChartsIndicator(indId) {
+  toggleAllChartsIndicator(indId, broadcast = true) {
     let enabledCount = 0;
     this.charts.forEach((w) => {
       const found = w.config.indicators.find((i) => i.id === indId);
@@ -859,6 +859,11 @@ class ChartManager {
     // Update global buttons in top nav if present
     const globalBtn = document.getElementById(`btn-toggle-global-${indId}`);
     if (globalBtn) globalBtn.classList.toggle('active', targetState);
+
+    // Broadcast to secondary dual-screen window
+    if (broadcast && window.dualScreenManager && typeof window.dualScreenManager.broadcastIndicatorToggle === 'function') {
+      window.dualScreenManager.broadcastIndicatorToggle(indId);
+    }
 
     if (window.app && window.app.saveCurrentState) {
       window.app.saveCurrentState();
@@ -978,9 +983,15 @@ class ChartManager {
   applyDataToChart(wrapper, candles) {
     if (!candles || candles.length === 0) return;
 
-    const displayCandles = wrapper.config.chartType === 'heikinashi'
-      ? IndicatorsEngine.convertToHeikinAshi(candles)
-      : candles;
+    let displayCandles = candles;
+    if (wrapper.config.chartType === 'heikinashi') {
+      displayCandles = IndicatorsEngine.convertToHeikinAshi(candles);
+      if (displayCandles.length > 0) {
+        wrapper._lastHaBar = displayCandles[displayCandles.length - 1];
+      }
+    } else if (wrapper.config.chartType === 'line' || wrapper.config.chartType === 'area') {
+      displayCandles = candles.map((c) => ({ time: c.time, value: c.close }));
+    }
 
     wrapper.mainSeries.setData(displayCandles);
 
@@ -1191,12 +1202,8 @@ class ChartManager {
           });
         });
       }
-      if (markers.length > 0) {
-        markers.sort((a, b) => a.time - b.time);
-        wrapper.mainSeries.setMarkers(markers);
-      } else if (!wrapper.customPineSeries || wrapper.customPineSeries.length === 0) {
-        wrapper.mainSeries.setMarkers([]);
-      }
+      wrapper.stdMarkers = markers;
+      this.syncChartMarkers(wrapper);
 
       // 9. Custom Pine Script Indicators
       this.reapplyCustomPineScripts(wrapper);
@@ -1255,6 +1262,9 @@ class ChartManager {
       window.drawingEngine.renderChartDrawings(wrapper);
     }
 
+    // Render Active Price Alerts
+    this.renderChartAlerts(wrapper);
+
     // Render Auction Market Theory (VPVR & Session TPO)
     this.renderAuctionMarketTheory(wrapper);
   }
@@ -1266,19 +1276,26 @@ class ChartManager {
       ...liveCandle,
       time: bucketTime
     };
+    let isNewBar = false;
 
     if (!wrapper.candles || wrapper.candles.length === 0) {
       wrapper.candles = [barToUpdate];
+      isNewBar = true;
     } else {
       const last = wrapper.candles[wrapper.candles.length - 1];
       if (last.time === bucketTime) {
         last.high = Math.max(last.high, liveCandle.high);
         last.low = Math.min(last.low, liveCandle.low);
         last.close = liveCandle.close;
-        last.volume = (last.volume || 0) + (liveCandle.volumeDelta || 0);
+        if (typeof liveCandle.volumeDelta === 'number') {
+          last.volume = Math.max(0, (last.volume || 0) + liveCandle.volumeDelta);
+        } else if (typeof liveCandle.volume === 'number' && !liveCandle.isSynthetic) {
+          last.volume = liveCandle.volume;
+        }
         last.color = last.close >= last.open ? '#089981' : '#f23645';
         barToUpdate = last;
       } else if (bucketTime > last.time) {
+        isNewBar = true;
         wrapper.candles.push(barToUpdate);
         if (wrapper.candles.length > 1000) wrapper.candles.shift();
       } else {
@@ -1288,7 +1305,32 @@ class ChartManager {
 
     // Update main series
     try {
-      wrapper.mainSeries.update(barToUpdate);
+      const chartType = wrapper.config?.chartType || 'candlestick';
+      if (chartType === 'line' || chartType === 'area') {
+        wrapper.mainSeries.update({
+          time: barToUpdate.time,
+          value: barToUpdate.close
+        });
+      } else if (chartType === 'heikinashi') {
+        const candles = wrapper.candles;
+        const len = candles.length;
+        const prevHA = (len >= 2 && wrapper._lastHaBar) ? wrapper._lastHaBar : null;
+        const haClose = (barToUpdate.open + barToUpdate.high + barToUpdate.low + barToUpdate.close) / 4;
+        const haOpen = prevHA ? (prevHA.open + prevHA.close) / 2 : (barToUpdate.open + barToUpdate.close) / 2;
+        const haHigh = Math.max(barToUpdate.high, haOpen, haClose);
+        const haLow = Math.min(barToUpdate.low, haOpen, haClose);
+        const haBar = {
+          time: barToUpdate.time,
+          open: haOpen,
+          high: haHigh,
+          low: haLow,
+          close: haClose
+        };
+        wrapper._lastHaBar = haBar;
+        wrapper.mainSeries.update(haBar);
+      } else {
+        wrapper.mainSeries.update(barToUpdate);
+      }
     } catch (e) {}
 
     // Update volume only if enabled and not hidden
@@ -1302,6 +1344,13 @@ class ChartManager {
           color: barToUpdate.close >= barToUpdate.open ? p.volUp : p.volDown
         });
       } catch (e) {}
+    }
+
+    // Throttled live indicator refresh (on new bar or every 2 seconds)
+    const now = Date.now();
+    if (isNewBar || (now - (wrapper._lastLiveIndUpdate || 0) > 2000)) {
+      wrapper._lastLiveIndUpdate = now;
+      this.updateLiveIndicators(wrapper);
     }
 
     // Check alerts
@@ -1318,6 +1367,36 @@ class ChartManager {
     // Refresh AMT overlays if active
     if (wrapper.config.indicators.some((i) => (i.id === 'vpvr' || i.id === 'tpo') && i.enabled)) {
       requestAnimationFrame(() => this.renderAuctionMarketTheory(wrapper));
+    }
+  }
+
+  updateLiveIndicators(wrapper) {
+    if (!wrapper || !wrapper.candles || wrapper.candles.length < 2 || this.hideAllIndicators) return;
+    const candles = wrapper.candles;
+
+    if (wrapper.config.indicators.some((ind) => ind.id === 'bb' && ind.enabled)) {
+      try {
+        const bb = IndicatorsEngine.calculateBollingerBands(candles, 20, 2.0);
+        wrapper.bbSeries.upper.setData(bb.upper);
+        wrapper.bbSeries.middle.setData(bb.middle);
+        wrapper.bbSeries.lower.setData(bb.lower);
+      } catch (e) {}
+    }
+
+    if (wrapper.config.indicators.some((ind) => ind.id === 'rsi' && ind.enabled)) {
+      try {
+        const rsiData = IndicatorsEngine.calculateRSI(candles, 14);
+        wrapper.rsiSeries.setData(rsiData);
+      } catch (e) {}
+    }
+
+    if (wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled)) {
+      try {
+        const macdData = IndicatorsEngine.calculateMACD(candles, 12, 26, 9);
+        wrapper.macdSeries.line.setData(macdData.line);
+        wrapper.macdSeries.signal.setData(macdData.signal);
+        wrapper.macdSeries.hist.setData(macdData.histogram);
+      } catch (e) {}
     }
   }
 
@@ -1356,35 +1435,81 @@ class ChartManager {
     const execResult = window.pineEngine.execute(compiledScript, wrapper.candles);
     if (!execResult) return;
 
+    if (!wrapper.customPineSeries) wrapper.customPineSeries = [];
+
     // Create line series for each plot
-    execResult.plots.forEach((p) => {
-      const line = wrapper.chart.addLineSeries({
+    execResult.plots.forEach((p, plotIdx) => {
+      const isOverlay = execResult.overlay !== false;
+      const seriesOpts = {
         color: p.color || '#2962FF',
         lineWidth: p.linewidth || 2,
         title: p.title
-      });
+      };
+      if (!isOverlay) {
+        seriesOpts.priceScaleId = 'pine_osc_' + (compiledScript.id || chartId);
+        seriesOpts.scaleMargins = { top: 0.75, bottom: 0.02 };
+      }
+      const line = wrapper.chart.addLineSeries(seriesOpts);
       line.setData(p.data);
-      wrapper.customPineSeries.push({ series: line, title: p.title, compiledScript });
+      wrapper.customPineSeries.push({
+        series: line,
+        plotIndex: plotIdx,
+        title: p.title,
+        compiledScript
+      });
     });
 
-    // Apply markers
-    if (execResult.markers.length > 0) {
-      wrapper.mainSeries.setMarkers(execResult.markers);
+    // Apply horizontal lines if any
+    if (execResult.hlines && execResult.hlines.length > 0) {
+      execResult.hlines.forEach((hl) => {
+        try {
+          wrapper.mainSeries.createPriceLine({
+            price: hl.price,
+            color: hl.color || '#787B86',
+            lineWidth: 1,
+            lineStyle: 2,
+            axisLabelVisible: true,
+            title: hl.title
+          });
+        } catch (e) {}
+      });
     }
+
+    // Apply markers
+    wrapper.pineMarkers = execResult.markers || [];
+    this.syncChartMarkers(wrapper);
   }
 
   reapplyCustomPineScripts(wrapper) {
-    if (!wrapper.customPineSeries) return;
+    if (!wrapper.customPineSeries || wrapper.customPineSeries.length === 0) return;
     wrapper.customPineSeries.forEach((item) => {
       if (item.compiledScript) {
         const exec = window.pineEngine.execute(item.compiledScript, wrapper.candles);
-        if (exec && exec.plots && exec.plots[0]) {
-          item.series.setData(exec.plots[0].data);
+        const pIdx = item.plotIndex || 0;
+        if (exec && exec.plots && exec.plots[pIdx]) {
+          item.series.setData(exec.plots[pIdx].data);
         } else {
           item.series.setData([]);
         }
+        if (exec && exec.markers && exec.markers.length > 0) {
+          wrapper.pineMarkers = exec.markers;
+          this.syncChartMarkers(wrapper);
+        }
       }
     });
+  }
+
+  syncChartMarkers(wrapper) {
+    if (!wrapper || !wrapper.mainSeries) return;
+    const stdMarkers = wrapper.stdMarkers || [];
+    const pineMarkers = wrapper.pineMarkers || [];
+    const combined = [...stdMarkers, ...pineMarkers];
+    if (combined.length > 0) {
+      combined.sort((a, b) => a.time - b.time);
+      wrapper.mainSeries.setMarkers(combined);
+    } else {
+      wrapper.mainSeries.setMarkers([]);
+    }
   }
 
   /**
@@ -1778,6 +1903,35 @@ class ChartManager {
     }
   }
 
+  renderChartAlerts(wrapper) {
+    if (!wrapper || !wrapper.mainSeries || !window.alertsManager) return;
+    if (wrapper.alertPriceLines && Array.isArray(wrapper.alertPriceLines)) {
+      wrapper.alertPriceLines.forEach((pl) => {
+        try { wrapper.mainSeries.removePriceLine(pl); } catch (e) {}
+      });
+    }
+    wrapper.alertPriceLines = [];
+
+    const activeAlerts = window.alertsManager.getAlertsForChart(wrapper.id, wrapper.config?.symbol);
+    if (!activeAlerts || activeAlerts.length === 0) return;
+
+    activeAlerts.forEach((alert) => {
+      try {
+        const pl = wrapper.mainSeries.createPriceLine({
+          price: alert.price,
+          color: alert.triggered ? '#888888' : '#FFD600',
+          lineWidth: 1.5,
+          lineStyle: 2,
+          axisLabelVisible: true,
+          title: `🚨 Alert $${alert.price}`
+        });
+        wrapper.alertPriceLines.push(pl);
+      } catch (e) {
+        console.warn('[ChartManager] Failed to create price line for alert:', e);
+      }
+    });
+  }
+
   promptAddAlert(id) {
     const wrapper = this.charts.get(id);
     if (!wrapper || !wrapper.candles || wrapper.candles.length === 0) return;
@@ -1790,15 +1944,7 @@ class ChartManager {
     if (isNaN(price)) return;
 
     const alert = window.alertsManager.addAlert(id, wrapper.config.symbol, price, last.close);
-
-    wrapper.mainSeries.createPriceLine({
-      price: alert.price,
-      color: '#FFD600',
-      lineWidth: 1.5,
-      lineStyle: 2,
-      axisLabelVisible: true,
-      title: `🚨 Alert $${alert.price}`
-    });
+    this.renderChartAlerts(wrapper);
 
     if (window.showToast) {
       window.showToast('ალერტი გააქტიურდა', `${wrapper.config.symbol} ფასზე: $${alert.price}`, 'alert');

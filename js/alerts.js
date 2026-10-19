@@ -18,6 +18,9 @@ class AlertsManager {
         if (saved && Array.isArray(saved)) {
           this.alerts = saved;
           return;
+        } else if (saved && Array.isArray(saved.value)) {
+          this.alerts = saved.value;
+          return;
         }
       }
       const raw = localStorage.getItem('16x16_price_alerts');
@@ -32,7 +35,7 @@ class AlertsManager {
   async saveToStorage() {
     try {
       if (window.storageManager) {
-        await window.storageManager.set('settings', { key: 'alerts', value: this.alerts });
+        await window.storageManager.set('settings', 'alerts', this.alerts);
       }
       localStorage.setItem('16x16_price_alerts', JSON.stringify(this.alerts));
     } catch (e) {
@@ -127,8 +130,12 @@ class AlertsManager {
     this.saveToStorage();
   }
 
-  getAlertsForChart(chartId) {
-    return this.alerts.filter((a) => a.chartId === chartId && a.active);
+  getAlertsForChart(chartId, symbol = null) {
+    return this.alerts.filter((a) => {
+      if (a.chartId !== chartId || !a.active) return false;
+      if (symbol && a.symbol !== symbol.toUpperCase()) return false;
+      return true;
+    });
   }
 
   checkPrice(symbol, currentPrice) {
@@ -161,6 +168,14 @@ class AlertsManager {
 
     const title = `🚨 ფასის ალერტი: ${alert.symbol}`;
     const body = `${alert.symbol} მიაღწია მიზნობრივ ფასს: $${alert.price.toLocaleString()} (მიმდინარე: $${currentPrice.toLocaleString()})`;
+
+    // Refresh visual lines on chart if chart is loaded
+    if (window.chartManager) {
+      const wrapper = window.chartManager.charts.get(alert.chartId);
+      if (wrapper && typeof window.chartManager.renderChartAlerts === 'function') {
+        window.chartManager.renderChartAlerts(wrapper);
+      }
+    }
 
     // Show desktop notification if allowed
     if (this.hasNotificationPermission && 'Notification' in window) {

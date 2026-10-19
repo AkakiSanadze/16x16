@@ -37,6 +37,8 @@ class DrawingEngine {
     this.currentDrawing = null;
     this.isPendingSecondClick = false;
     this.drawStartPoint = null;
+    this.drawStartScreen = null;
+    this.activeDrawingWrapper = null;
     this.dragHandle = null; // { drawing, pointIndex, handleType, startCoord }
 
     // History stack for Undo / Redo
@@ -550,6 +552,8 @@ class DrawingEngine {
     }
     this.isPendingSecondClick = false;
     this.drawStartPoint = null;
+    this.drawStartScreen = null;
+    this.activeDrawingWrapper = null;
   }
 
   finishCurrentDrawing(wrapper) {
@@ -569,6 +573,8 @@ class DrawingEngine {
     this.currentDrawing = null;
     this.isPendingSecondClick = false;
     this.drawStartPoint = null;
+    this.drawStartScreen = null;
+    this.activeDrawingWrapper = null;
 
     // Switch back to cursor mode with new drawing selected
     this.setTool('cursor', true);
@@ -697,34 +703,14 @@ class DrawingEngine {
       }
     });
 
-    window.addEventListener('mousemove', (e) => {
-      if (this.currentDrawing || this.dragHandle) {
-        this.onPointerMove(wrapper, e);
-      }
-    });
-    window.addEventListener('touchmove', (e) => {
-      if (this.currentDrawing || this.dragHandle) {
-        if (e.cancelable) e.preventDefault();
-        this.onPointerMove(wrapper, e);
-      }
-    }, { passive: false });
-
-    window.addEventListener('mouseup', (e) => {
-      if (this.currentDrawing || this.dragHandle) {
-        this.onPointerUp(wrapper, e);
-      }
-    });
-    window.addEventListener('touchend', (e) => {
-      if (this.currentDrawing || this.dragHandle) {
-        if (e.cancelable) e.preventDefault();
-        this.onPointerUp(wrapper, e);
-      }
-    }, { passive: false });
-
+    if (wrapper._drawingResizeObserver) {
+      try { wrapper._drawingResizeObserver.disconnect(); } catch (e) {}
+    }
     const ro = new ResizeObserver(() => {
       resizeCanvas();
     });
     ro.observe(container);
+    wrapper._drawingResizeObserver = ro;
   }
 
   /* -------------------------------------------------------------
@@ -733,6 +719,11 @@ class DrawingEngine {
 
   onPointerDown(wrapper, e) {
     if (!this.isVisible) return;
+    this.activeDrawingWrapper = wrapper;
+    const clientX = e.clientX !== undefined ? e.clientX : (e.touches ? e.touches[0]?.clientX : 0);
+    const clientY = e.clientY !== undefined ? e.clientY : (e.touches ? e.touches[0]?.clientY : 0);
+    this.drawStartScreen = { x: clientX, y: clientY };
+
     const coord = this.getEventTimeAndPrice(wrapper, e);
     if (!coord || coord.price === null) return;
 
@@ -892,10 +883,11 @@ class DrawingEngine {
 
   onPointerUp(wrapper, e) {
     if (this.currentDrawing && !this.isPendingSecondClick) {
-      const coord = this.getEventTimeAndPrice(wrapper, e);
-      const dist = (coord && this.drawStartPoint)
-        ? Math.hypot(coord.x - this.drawStartPoint.x, coord.y - this.drawStartPoint.y)
-        : 10;
+      const clientX = e.clientX !== undefined ? e.clientX : (e.changedTouches ? e.changedTouches[0]?.clientX : 0);
+      const clientY = e.clientY !== undefined ? e.clientY : (e.changedTouches ? e.changedTouches[0]?.clientY : 0);
+      const dist = (this.drawStartScreen && clientX !== undefined && clientY !== undefined)
+        ? Math.hypot(clientX - this.drawStartScreen.x, clientY - this.drawStartScreen.y)
+        : 0;
 
       if (dist > 6) {
         // Click-and-drag finished!
@@ -911,6 +903,11 @@ class DrawingEngine {
       this.saveToStorage();
       this.broadcastDrawingUpdate();
       this.updateFloatingToolbar(wrapper);
+    }
+
+    if (!this.currentDrawing && !this.isPendingSecondClick && !this.dragHandle) {
+      this.activeDrawingWrapper = null;
+      this.drawStartScreen = null;
     }
 
     this.renderAllCharts();
@@ -1719,6 +1716,30 @@ class DrawingEngine {
         this.hideContextMenu();
       }
     });
+
+    window.addEventListener('mousemove', (e) => {
+      if ((this.currentDrawing || this.dragHandle) && this.activeDrawingWrapper) {
+        this.onPointerMove(this.activeDrawingWrapper, e);
+      }
+    });
+    window.addEventListener('touchmove', (e) => {
+      if ((this.currentDrawing || this.dragHandle) && this.activeDrawingWrapper) {
+        if (e.cancelable) e.preventDefault();
+        this.onPointerMove(this.activeDrawingWrapper, e);
+      }
+    }, { passive: false });
+
+    window.addEventListener('mouseup', (e) => {
+      if ((this.currentDrawing || this.dragHandle) && this.activeDrawingWrapper) {
+        this.onPointerUp(this.activeDrawingWrapper, e);
+      }
+    });
+    window.addEventListener('touchend', (e) => {
+      if ((this.currentDrawing || this.dragHandle) && this.activeDrawingWrapper) {
+        if (e.cancelable) e.preventDefault();
+        this.onPointerUp(this.activeDrawingWrapper, e);
+      }
+    }, { passive: false });
   }
 
   ensureFloatingToolbar() {
