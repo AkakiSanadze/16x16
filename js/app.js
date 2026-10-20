@@ -132,6 +132,12 @@ class AppController {
             needsSave = true;
           }
           if (nonBtc || missingGaussian) shouldReset = true;
+        } else if (defWs.id === 'btc-macro-longest') {
+          const nonGate = existing.charts?.some((c) => c.symbol !== 'BTC_USDT' || c.exchange !== 'gateio');
+          if (nonGate || existing.layout !== '2x4') shouldReset = true;
+        } else if (defWs.id === 'btc-bitstamp-macro') {
+          const nonBitstamp = existing.charts?.some((c) => c.symbol !== 'BTCUSD' || c.exchange !== 'bitstamp');
+          if (nonBitstamp || existing.layout !== '2x4') shouldReset = true;
         } else if (defWs.id === 'btc-16-tf' || defWs.id === 'btc-swing-confluence') {
           // All charts should be BTCUSDT and have Gaussian Channel enabled
           const nonBtc = existing.charts?.some((c) => c.symbol !== 'BTCUSDT');
@@ -270,6 +276,20 @@ class AppController {
     select.appendChild(optManage);
   }
 
+  async switchWorkspace(selectedId) {
+    const target = this.allWorkspaces.find((w) => w.id === selectedId);
+    if (!target) return false;
+    this.currentWorkspace = target;
+    localStorage.setItem('16x16_active_workspace_id', target.id);
+    await window.chartManager.initLayout(this.currentWorkspace);
+    this.saveActiveSession();
+    this.renderWorkspaceSelect();
+    document.querySelectorAll('.btn-grid-layout').forEach((b) => {
+      b.classList.toggle('active', b.dataset.layout === this.currentWorkspace.layout);
+    });
+    return true;
+  }
+
   setupNavbarEvents() {
     // Grid layout switcher
     document.querySelectorAll('.btn-grid-layout').forEach((btn) => {
@@ -292,17 +312,9 @@ class AppController {
           this.openWorkspaceModal();
           return;
         }
-        const target = this.allWorkspaces.find((w) => w.id === selectedId);
-        if (target) {
-          this.currentWorkspace = target;
-          localStorage.setItem('16x16_active_workspace_id', target.id);
-          await window.chartManager.initLayout(this.currentWorkspace);
-          this.saveActiveSession();
-          // Update active grid button
-          document.querySelectorAll('.btn-grid-layout').forEach((b) => {
-            b.classList.toggle('active', b.dataset.layout === this.currentWorkspace.layout);
-          });
-          this.showToast('სივრცე ჩაიტვირთა', `გააქტიურდა: "${target.name}"`, 'info');
+        const ok = await this.switchWorkspace(selectedId);
+        if (ok) {
+          this.showToast('სივრცე ჩაიტვირთა', `გააქტიურდა: "${this.currentWorkspace.name}"`, 'info');
         }
       });
     }
@@ -1170,7 +1182,9 @@ class AppController {
     updateModeUI();
 
     const defaultWatchlist = [
-      { sym: 'BTCUSDT', price: '66,240', chg: '+2.8%', ex: 'binance' },
+      { sym: 'BTC_USDT', price: '81,850', chg: '+2.8%', ex: 'gateio' },
+      { sym: 'BTCUSD', price: '81,640', chg: '+2.8%', ex: 'bitstamp' },
+      { sym: 'BTCUSDT', price: '81,650', chg: '+2.8%', ex: 'binance' },
       { sym: 'ETHUSDT', price: '3,480', chg: '+1.9%', ex: 'binance' },
       { sym: 'SOLUSDT', price: '158.40', chg: '+4.5%', ex: 'binance' },
       { sym: 'BNBUSDT', price: '585.10', chg: '+0.6%', ex: 'binance' },
@@ -1261,7 +1275,7 @@ class AppController {
         const sym = e.dataTransfer.getData('text/plain');
         const chartId = parseInt(cell.dataset.chartId !== undefined ? cell.dataset.chartId : cell.id?.replace('chart-cell-', ''));
         if (sym && !isNaN(chartId)) {
-          const ex = (sym === 'VVVUSDT' || sym === 'VVV') ? 'bybit' : ((sym === 'DIEMUSDT' || sym === 'DIEM') ? 'dex' : 'binance');
+          const ex = (sym === 'BTC_USDT') ? 'gateio' : ((sym === 'BTCUSD') ? 'bitstamp' : ((sym === 'VVVUSDT' || sym === 'VVV') ? 'bybit' : ((sym === 'DIEMUSDT' || sym === 'DIEM') ? 'dex' : 'binance')));
           window.chartManager.changeChartSymbol(chartId, sym, ex, 'spot');
           this.showToast('ჩარტი ' + (chartId + 1), `${sym} დაყენდა ჩარტზე`, 'info');
         }

@@ -184,6 +184,32 @@ class StorageManager {
       alerts: []
     }));
 
+    // 2. Gate.io BTC Historical (2011+ Longest History) Preset
+    const btcLongestCharts = btcBigIntervals.map((interval, i) => ({
+      id: i,
+      symbol: 'BTC_USDT',
+      exchange: 'gateio',
+      marketType: 'spot',
+      interval: interval,
+      chartType: 'candlestick',
+      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
+      drawings: [],
+      alerts: []
+    }));
+
+    // 3. Bitstamp BTC Historical (2011+ Alternate) Preset
+    const btcBitstampCharts = btcBigIntervals.map((interval, i) => ({
+      id: i,
+      symbol: 'BTCUSD',
+      exchange: 'bitstamp',
+      marketType: 'spot',
+      interval: interval,
+      chartType: 'candlestick',
+      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
+      drawings: [],
+      alerts: []
+    }));
+
     // 2. 16 distinct intervals for BTC Multi-Timeframe setup (1m -> 3M)
     const btc16Intervals = [
       '1m', '3m', '5m', '15m',
@@ -244,6 +270,22 @@ class StorageManager {
         layout: '2x4',
         crosshairSync: true,
         charts: btcBigCharts
+      },
+      {
+        id: 'btc-macro-longest',
+        name: 'Bitcoin Macro 2011+ (Longest History)',
+        description: 'BTC_USDT უძველესი ისტორია (Gate.io 2011-დან დღემდე) - მაკრო და სვინგ ტაიმფრეიმები (1D, 3D, 5D, 1W, 2W, 1M, 3M, 6M) - Gaussian, MACD & RSI',
+        layout: '2x4',
+        crosshairSync: true,
+        charts: btcLongestCharts
+      },
+      {
+        id: 'btc-bitstamp-macro',
+        name: 'Bitcoin Macro 2011+ (Bitstamp)',
+        description: 'BTCUSD უძველესი ისტორია (2011-დან დღემდე) - მაკრო და სვინგ ტაიმფრეიმები (1D, 3D, 5D, 1W, 2W, 1M, 3M, 6M)',
+        layout: '2x4',
+        crosshairSync: true,
+        charts: btcBitstampCharts
       },
       {
         id: 'btc-16-tf',

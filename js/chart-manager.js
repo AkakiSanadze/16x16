@@ -230,7 +230,7 @@ class ChartManager {
         <div class="header-left">
           <button class="btn-symbol" title="შეცვალეთ წყვილი" onclick="window.app.openSymbolSearch(${id})">
             <span class="symbol-text">${config.symbol}</span>
-            <span class="badge exchange-badge">${config.exchange.toUpperCase()}</span>
+            <span class="badge exchange-badge">${config.exchange === 'gateio' ? 'GATE.IO' : config.exchange.toUpperCase()}</span>
             <span class="badge offline-badge" id="offline-badge-${id}" style="display: none; background: rgba(242, 54, 69, 0.2); color: #ff5252; font-size: 8px; border: 1px solid rgba(242, 54, 69, 0.4);" title="ქსელის შეფერხება: სათადარიგო ოფლაინ მონაცემები">OFFLINE</span>
           </button>
           
@@ -1297,7 +1297,7 @@ class ChartManager {
       } else if (bucketTime > last.time) {
         isNewBar = true;
         wrapper.candles.push(barToUpdate);
-        if (wrapper.candles.length > 1000) wrapper.candles.shift();
+        if (wrapper.candles.length > 10000) wrapper.candles.shift();
       } else {
         return;
       }
@@ -1730,7 +1730,11 @@ class ChartManager {
     let targetEx = (exchange || 'binance').toLowerCase();
     const targetMarket = (marketType || 'spot').toLowerCase();
 
-    if (sym === 'VVVUSDT' || sym === 'VVV') {
+    if (sym === 'BTC_USDT' || targetEx === 'gateio') {
+      targetEx = 'gateio';
+    } else if (sym === 'BTCUSD' || targetEx === 'bitstamp') {
+      targetEx = 'bitstamp';
+    } else if (sym === 'VVVUSDT' || sym === 'VVV') {
       targetEx = 'bybit';
     } else if (sym === 'DIEMUSDT' || sym === 'DIEM') {
       targetEx = 'dex';
@@ -1745,7 +1749,7 @@ class ChartManager {
       const symEl = cell.querySelector('.symbol-text');
       const badgeEl = cell.querySelector('.exchange-badge');
       if (symEl) symEl.textContent = sym;
-      if (badgeEl) badgeEl.textContent = targetEx.toUpperCase();
+      if (badgeEl) badgeEl.textContent = targetEx === 'gateio' ? 'GATE.IO' : targetEx.toUpperCase();
     }
 
     await this.loadChartData(wrapper);
@@ -1768,7 +1772,11 @@ class ChartManager {
     let targetEx = (exchange || 'binance').toLowerCase();
     const targetMarket = (marketType || 'spot').toLowerCase();
 
-    if (sym === 'VVVUSDT' || sym === 'VVV') {
+    if (sym === 'BTC_USDT' || targetEx === 'gateio') {
+      targetEx = 'gateio';
+    } else if (sym === 'BTCUSD' || targetEx === 'bitstamp') {
+      targetEx = 'bitstamp';
+    } else if (sym === 'VVVUSDT' || sym === 'VVV') {
       targetEx = 'bybit';
     } else if (sym === 'DIEMUSDT' || sym === 'DIEM') {
       targetEx = 'dex';
@@ -1785,7 +1793,7 @@ class ChartManager {
         const symEl = cell.querySelector('.symbol-text');
         const badgeEl = cell.querySelector('.exchange-badge');
         if (symEl) symEl.textContent = sym;
-        if (badgeEl) badgeEl.textContent = targetEx.toUpperCase();
+        if (badgeEl) badgeEl.textContent = targetEx === 'gateio' ? 'GATE.IO' : targetEx.toUpperCase();
       }
 
       loadPromises.push(this.loadChartData(wrapper));
