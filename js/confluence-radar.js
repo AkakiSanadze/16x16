@@ -204,23 +204,16 @@ class ConfluenceRadar {
    */
   scanAllCharts() {
     const charts = window.chartManager.charts;
-    const totalVisible = [];
+    const allWrappers = Array.from(charts.values()).filter((w) => w && !w.destroyed);
 
-    charts.forEach((wrapper, id) => {
-      const cell = document.getElementById(`chart-cell-${id}`);
-      if (cell && cell.style.display !== 'none') {
-        totalVisible.push(wrapper);
-      }
-    });
-
-    if (totalVisible.length === 0) return null;
+    if (allWrappers.length === 0) return null;
 
     let bullishCount = 0;
     let bearishCount = 0;
     let neutralCount = 0;
     const details = [];
 
-    totalVisible.forEach((wrapper) => {
+    allWrappers.forEach((wrapper) => {
       const evaluation = this.evaluateChartState(wrapper);
       if (evaluation.state === 'bullish') bullishCount++;
       else if (evaluation.state === 'bearish') bearishCount++;
@@ -235,15 +228,17 @@ class ConfluenceRadar {
       });
     });
 
-    const total = totalVisible.length;
+    const total = allWrappers.length;
     const bullishPct = Math.round((bullishCount / total) * 100);
     const bearishPct = Math.round((bearishCount / total) * 100);
 
     let consensus = 'mixed';
-    if (bullishPct >= this.thresholdPct) consensus = 'full_bullish';
-    else if (bearishPct >= this.thresholdPct) consensus = 'full_bearish';
-    else if (bullishPct >= 70) consensus = 'strong_bullish';
-    else if (bearishPct >= 70) consensus = 'strong_bearish';
+    if (total >= 2) {
+      if (bullishPct >= this.thresholdPct) consensus = 'full_bullish';
+      else if (bearishPct >= this.thresholdPct) consensus = 'full_bearish';
+      else if (bullishPct >= 70) consensus = 'strong_bullish';
+      else if (bearishPct >= 70) consensus = 'strong_bearish';
+    }
 
     // Trigger notification if state transitioned to full consensus
     if (consensus === 'full_bullish' && this.lastTriggeredState !== 'bullish') {

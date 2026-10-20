@@ -219,24 +219,54 @@ class ChartManager {
     this.resetAllTimeScales(this.defaultRightOffset || 12);
   }
 
+  escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   createChartCellDOM(id, config) {
     const cell = document.createElement('div');
     cell.className = 'chart-cell';
     cell.id = `chart-cell-${id}`;
     cell.dataset.chartId = id;
 
+    const safeSymbol = this.escapeHtml(config.symbol);
+    const rawExchange = (config.exchange || 'binance');
+    const safeExchangeBadge = this.escapeHtml(rawExchange === 'gateio' ? 'GATE.IO' : rawExchange.toUpperCase());
+    const safeInterval = this.escapeHtml(config.interval);
+    const rawLinkGroup = config.linkGroup || 'none';
+    const linkTitles = {
+      none: 'ჯგუფური ბმული: გამორთულია (დააჭირეთ ფერის ასარჩევად)',
+      red: 'ჯგუფური ბმული: წითელი ჯგუფი (სიმბოლო და TF სინქრონიზდება)',
+      blue: 'ჯგუფური ბმული: ლურჯი ჯგუფი (სიმბოლო და TF სინქრონიზდება)',
+      green: 'ჯგუფური ბმული: მწვანე ჯგუფი (სიმბოლო და TF სინქრონიზდება)'
+    };
+    const safeLinkTitle = this.escapeHtml(linkTitles[rawLinkGroup] || linkTitles.none);
+    const safeLinkGroup = this.escapeHtml(rawLinkGroup);
+
     cell.innerHTML = `
       <div class="chart-header">
         <div class="header-left">
+          <button class="btn-link-group group-${safeLinkGroup}" id="link-group-btn-${id}"
+                  data-group="${safeLinkGroup}"
+                  title="${safeLinkTitle}"
+                  onclick="window.chartManager.cycleLinkGroup(${id})">
+            <span class="link-dot"></span>
+          </button>
           <button class="btn-symbol" title="შეცვალეთ წყვილი" onclick="window.app.openSymbolSearch(${id})">
-            <span class="symbol-text">${config.symbol}</span>
-            <span class="badge exchange-badge">${config.exchange === 'gateio' ? 'GATE.IO' : config.exchange.toUpperCase()}</span>
+            <span class="symbol-text">${safeSymbol}</span>
+            <span class="badge exchange-badge">${safeExchangeBadge}</span>
             <span class="badge offline-badge" id="offline-badge-${id}" style="display: none; background: rgba(242, 54, 69, 0.2); color: #ff5252; font-size: 8px; border: 1px solid rgba(242, 54, 69, 0.4);" title="ქსელის შეფერხება: სათადარიგო ოფლაინ მონაცემები">OFFLINE</span>
           </button>
           
           <div class="dropdown interval-dropdown">
             <button class="btn-interval" id="interval-btn-${id}">
-              <span>${config.interval}</span>
+              <span>${safeInterval}</span>
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
             </button>
             <div class="dropdown-menu interval-menu" id="interval-menu-${id}">
@@ -313,6 +343,7 @@ class ChartManager {
 
       <div class="chart-canvas-container" id="canvas-container-${id}">
         <div class="chart-indicators-bar" id="ind-bar-${id}"></div>
+        <div class="ind-subpane-layer" id="ind-subpane-layer-${id}"></div>
         <div class="chart-loader" id="loader-${id}">
           <div class="spinner"></div>
         </div>
@@ -603,40 +634,8 @@ class ChartManager {
     // Apply initial scale margins based on indicators
     this.updateScaleMargins(wrapper);
 
-    // Crosshair synchronization
-    chart.subscribeCrosshairMove((param) => {
-      if (!this.crosshairSync || this.isSyncingCrosshair) return;
-
-      if (!param || !param.time || !param.point) {
-        this.charts.forEach((otherWrapper, otherId) => {
-          if (otherId !== id && otherWrapper.chart) {
-            try {
-              otherWrapper.chart.clearCrosshairPosition();
-            } catch (e) {}
-          }
-        });
-        if (window.dualScreenManager) {
-          window.dualScreenManager.broadcastCrosshair(id, null);
-        }
-        return;
-      }
-
-      this.isSyncingCrosshair = true;
-      this.charts.forEach((otherWrapper, otherId) => {
-        if (otherId !== id && otherWrapper.chart && otherWrapper.candles && otherWrapper.candles.length > 0) {
-          try {
-            const candle = otherWrapper.candles.find((x) => x.time === param.time);
-            const price = candle ? candle.close : otherWrapper.candles[otherWrapper.candles.length - 1].close;
-            otherWrapper.chart.setCrosshairPosition(price, param.time, otherWrapper.mainSeries);
-          } catch (e) {}
-        }
-      });
-      this.isSyncingCrosshair = false;
-
-      if (window.dualScreenManager) {
-        window.dualScreenManager.broadcastCrosshair(id, param.time);
-      }
-    });
+    // Crosshair sync
+    this.setupCrosshairSync(wrapper, chart, id);
 
     // Attach Drawing Engine overlay canvas
     if (window.drawingEngine) {
@@ -653,19 +652,31 @@ class ChartManager {
     }
     wrapper.amtCanvas = amtCanvas;
 
-    // Subscribe AMT to chart scroll, zoom, and price scale drags
+    // Subscribe AMT and sub-pane scales to chart scroll, zoom, and price scale drags
     chart.timeScale().subscribeVisibleTimeRangeChange(() => {
-      requestAnimationFrame(() => this.renderAuctionMarketTheory(wrapper));
+      requestAnimationFrame(() => {
+        this.renderAuctionMarketTheory(wrapper);
+        this.updateSubPaneScaleLabels(wrapper);
+      });
     });
     chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
-      requestAnimationFrame(() => this.renderAuctionMarketTheory(wrapper));
+      requestAnimationFrame(() => {
+        this.renderAuctionMarketTheory(wrapper);
+        this.updateSubPaneScaleLabels(wrapper);
+      });
     });
     canvasContainer.addEventListener('wheel', () => {
-      requestAnimationFrame(() => this.renderAuctionMarketTheory(wrapper));
+      requestAnimationFrame(() => {
+        this.renderAuctionMarketTheory(wrapper);
+        this.updateSubPaneScaleLabels(wrapper);
+      });
     }, { passive: true });
     canvasContainer.addEventListener('mousemove', (e) => {
       if (e.buttons > 0) {
-        requestAnimationFrame(() => this.renderAuctionMarketTheory(wrapper));
+        requestAnimationFrame(() => {
+          this.renderAuctionMarketTheory(wrapper);
+          this.updateSubPaneScaleLabels(wrapper);
+        });
       }
     });
 
@@ -673,75 +684,588 @@ class ChartManager {
   }
 
   /**
+   * Fast binary search to find candle closest to targetTime (O(log N))
+   */
+  findCandleByTime(candles, targetTime) {
+    if (!candles || candles.length === 0) return null;
+    let low = 0;
+    let high = candles.length - 1;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      const t = candles[mid].time;
+      if (t === targetTime) return candles[mid];
+      if (t < targetTime) low = mid + 1;
+      else high = mid - 1;
+    }
+    if (low >= candles.length) return candles[candles.length - 1];
+    if (high < 0) return candles[0];
+    return Math.abs(candles[low].time - targetTime) < Math.abs(candles[high].time - targetTime)
+      ? candles[low]
+      : candles[high];
+  }
+
+  /**
+   * Setup crosshair synchronization for a chart
+   */
+  setupCrosshairSync(wrapper, chart, id) {
+    chart.subscribeCrosshairMove((param) => {
+      if (!this.crosshairSync || this.isSyncingCrosshair) return;
+
+      if (!param || !param.time || !param.point) {
+        this.isSyncingCrosshair = true;
+        try {
+          this.charts.forEach((otherWrapper, otherId) => {
+            if (otherId !== id && otherWrapper.chart && !otherWrapper.destroyed) {
+              try {
+                otherWrapper.chart.clearCrosshairPosition();
+              } catch (e) {}
+            }
+          });
+          if (window.dualScreenManager) {
+            window.dualScreenManager.broadcastCrosshair(id, null);
+          }
+        } finally {
+          this.isSyncingCrosshair = false;
+        }
+        return;
+      }
+
+      this.isSyncingCrosshair = true;
+      try {
+        this.charts.forEach((otherWrapper, otherId) => {
+          if (otherId !== id && otherWrapper.chart && !otherWrapper.destroyed && otherWrapper.candles && otherWrapper.candles.length > 0) {
+            try {
+              const candle = this.findCandleByTime(otherWrapper.candles, param.time);
+              const price = candle ? candle.close : otherWrapper.candles[otherWrapper.candles.length - 1].close;
+              otherWrapper.chart.setCrosshairPosition(price, param.time, otherWrapper.mainSeries);
+            } catch (e) {}
+          }
+        });
+        if (window.dualScreenManager) {
+          window.dualScreenManager.broadcastCrosshair(id, param.time);
+        }
+      } finally {
+        this.isSyncingCrosshair = false;
+      }
+    });
+  }
+
+  /**
+   * Metadata definitions for all supported sub-pane indicators
+   */
+  getSubPaneDefinitions() {
+    return [
+      {
+        id: 'macd',
+        scaleId: 'macd_scale',
+        label: 'MACD',
+        color: '#00E5FF',
+        fixedLevels: [0],
+        getSeries: (w) => w.macdSeries?.line,
+        formatVal: (v) => v.toFixed(2)
+      },
+      {
+        id: 'rsi',
+        scaleId: 'rsi_scale',
+        label: 'RSI (14)',
+        color: '#E040FB',
+        fixedLevels: [70, 50, 30],
+        getSeries: (w) => w.rsiSeries,
+        formatVal: (v) => Math.round(v).toString()
+      },
+      {
+        id: 'stochrsi',
+        scaleId: 'stochrsi_scale',
+        label: 'StochRSI',
+        color: '#FFD600',
+        fixedLevels: [80, 50, 20],
+        getSeries: (w) => w.stochRsiSeries?.k,
+        formatVal: (v) => Math.round(v).toString()
+      },
+      {
+        id: 'fractal',
+        scaleId: 'fractal_scale',
+        label: 'Fractal',
+        color: '#00E5FF',
+        fixedLevels: [0],
+        getSeries: (w) => w.fractalSeries,
+        formatVal: (v) => v.toFixed(2)
+      },
+      {
+        id: 'adptefv',
+        scaleId: 'adptefv_scale',
+        label: 'AdaptEFV',
+        color: '#FF9100',
+        fixedLevels: [70, 50, 30],
+        getSeries: (w) => w.adptefvSeries?.composite,
+        formatVal: (v) => v.toFixed(1)
+      },
+      {
+        id: 'picycle',
+        scaleId: 'picycle_scale',
+        label: 'PiCycle',
+        color: '#E040FB',
+        fixedLevels: [70, 50, 30],
+        getSeries: (w) => w.picycleSeries?.combined,
+        formatVal: (v) => v.toFixed(1)
+      }
+    ];
+  }
+
+  getActiveSubPanes(wrapper) {
+    if (!wrapper || !wrapper.config || !wrapper.config.indicators) return [];
+    const allDefs = this.getSubPaneDefinitions();
+    return allDefs.filter((def) => {
+      return wrapper.config.indicators.some((ind) => ind.id === def.id && ind.enabled);
+    });
+  }
+
+  /**
    * Dynamically configure non-overlapping vertical scale margins
+   * with custom user-adjusted heights and vertical scale zooms.
    */
   updateScaleMargins(wrapper) {
+    if (!wrapper || !wrapper.chart || wrapper.destroyed) return;
+
     if (this.hideAllIndicators) {
       wrapper.chart.priceScale('right').applyOptions({
         autoScale: true,
         scaleMargins: { top: 0.05, bottom: 0.05 }
       });
+      wrapper._subPaneLayout = [];
+      this.renderSubPaneOverlays(wrapper);
       return;
     }
 
+    if (!wrapper.config.subPaneHeights) wrapper.config.subPaneHeights = {};
+    if (!wrapper.config.subPaneZooms) wrapper.config.subPaneZooms = {};
+
     const hasVol = wrapper.config.indicators.some((ind) => ind.id === 'volume' && ind.enabled);
-    const activeSubPanes = [];
-
-    if (wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled)) {
-      activeSubPanes.push('macd_scale');
-    }
-    if (wrapper.config.indicators.some((ind) => ind.id === 'rsi' && ind.enabled)) {
-      activeSubPanes.push('rsi_scale');
-    }
-    if (wrapper.config.indicators.some((ind) => ind.id === 'stochrsi' && ind.enabled)) {
-      activeSubPanes.push('stochrsi_scale');
-    }
-    if (wrapper.config.indicators.some((ind) => ind.id === 'fractal' && ind.enabled)) {
-      activeSubPanes.push('fractal_scale');
-    }
-    if (wrapper.config.indicators.some((ind) => ind.id === 'adptefv' && ind.enabled)) {
-      activeSubPanes.push('adptefv_scale');
-    }
-    if (wrapper.config.indicators.some((ind) => ind.id === 'picycle' && ind.enabled)) {
-      activeSubPanes.push('picycle_scale');
-    }
-
-    const count = activeSubPanes.length;
+    const activePanes = this.getActiveSubPanes(wrapper);
+    const count = activePanes.length;
 
     if (count === 0) {
       wrapper.chart.priceScale('right').applyOptions({
         autoScale: true,
         scaleMargins: { top: 0.05, bottom: hasVol ? 0.15 : 0.05 }
       });
-      if (hasVol) {
+      if (hasVol && wrapper.volumeSeries) {
         wrapper.volumeSeries.priceScale().applyOptions({
           scaleMargins: { top: 0.82, bottom: 0.02 }
         });
       }
-    } else {
-      const subPaneHeight = Math.min(0.24, 0.65 / count);
-      const totalSubPanesHeight = count * subPaneHeight;
+      wrapper._subPaneLayout = [];
+      this.renderSubPaneOverlays(wrapper);
+      return;
+    }
 
-      wrapper.chart.priceScale('right').applyOptions({
-        autoScale: true,
-        scaleMargins: { top: 0.05, bottom: totalSubPanesHeight + 0.05 }
-      });
-      if (hasVol) {
-        wrapper.volumeSeries.priceScale().applyOptions({
-          scaleMargins: { top: Math.max(0.08, 1 - totalSubPanesHeight - 0.22), bottom: totalSubPanesHeight + 0.05 }
-        });
+    const isMobile = window.innerWidth <= 768;
+    const defaultPaneHeight = isMobile
+      ? Math.min(0.24, 0.54 / count)
+      : Math.min(0.22, 0.60 / count);
+
+    // 1. Determine raw requested height per sub-pane
+    const paneHeights = activePanes.map((p) => {
+      const saved = wrapper.config.subPaneHeights[p.scaleId];
+      if (typeof saved === 'number' && saved >= 0.06 && saved <= 0.55) {
+        return saved;
       }
-      for (let i = 0; i < count; i++) {
-        const topMargin = 1 - (count - i) * subPaneHeight + 0.02;
-        const bottomMargin = (count - 1 - i) * subPaneHeight + 0.02;
+      return defaultPaneHeight;
+    });
+
+    // 2. Clamp total sub-panes height so the main price chart always retains at least 32%
+    const maxTotalHeight = isMobile ? 0.62 : 0.68;
+    let sumHeights = paneHeights.reduce((a, b) => a + b, 0);
+    if (sumHeights > maxTotalHeight) {
+      const factor = maxTotalHeight / sumHeights;
+      for (let k = 0; k < paneHeights.length; k++) {
+        paneHeights[k] = Math.max(0.06, paneHeights[k] * factor);
+      }
+      sumHeights = paneHeights.reduce((a, b) => a + b, 0);
+    }
+
+    // 3. Configure main price scale and volume scale margins
+    const totalBottomMargin = sumHeights + 0.03;
+    wrapper.chart.priceScale('right').applyOptions({
+      autoScale: true,
+      scaleMargins: { top: 0.05, bottom: totalBottomMargin }
+    });
+
+    if (hasVol && wrapper.volumeSeries) {
+      wrapper.volumeSeries.priceScale().applyOptions({
+        scaleMargins: {
+          top: Math.max(0.08, 1 - totalBottomMargin - 0.20),
+          bottom: totalBottomMargin
+        }
+      });
+    }
+
+    // 4. Calculate stacked vertical bands from bottom up
+    // activePanes[0] is top sub-pane; activePanes[count - 1] is bottommost sub-pane right above timeScale
+    const subPaneLayout = [];
+    let accBottom = 0.015; // small breathing margin above bottom timeScale
+
+    for (let i = count - 1; i >= 0; i--) {
+      const def = activePanes[i];
+      const h = paneHeights[i];
+      const bandBottom = accBottom;
+      const bandTop = 1 - (bandBottom + h);
+      const bandHeight = h;
+      accBottom += h + 0.012; // 0.012 gap for splitter line
+
+      // Vertical Zoom within this sub-pane (default = 1.0, range 0.25 to 2.5)
+      const rawZoom = wrapper.config.subPaneZooms[def.scaleId];
+      const zoom = (typeof rawZoom === 'number' && rawZoom >= 0.25 && rawZoom <= 3.0) ? rawZoom : 1.0;
+
+      let effectiveSpan;
+      if (zoom <= 1.0) {
+        // Compress indicator inside band
+        effectiveSpan = Math.max(0.02, bandHeight * 0.84 * zoom);
+      } else {
+        // Stretch indicator inside band (up to 96% of the band height)
+        effectiveSpan = Math.min(bandHeight * 0.96, bandHeight * (0.84 + (zoom - 1) * 0.10));
+      }
+
+      const innerPad = Math.max(0.002, (bandHeight - effectiveSpan) / 2);
+      const scaleTop = Math.max(0.005, Math.min(0.99, bandTop + innerPad));
+      const scaleBottom = Math.max(0.005, Math.min(0.99, bandBottom + innerPad));
+
+      try {
+        wrapper.chart.priceScale(def.scaleId).applyOptions({
+          autoScale: true,
+          scaleMargins: { top: scaleTop, bottom: scaleBottom }
+        });
+      } catch (e) {
+        console.warn(`[ChartManager] Error setting scaleMargins for ${def.scaleId}:`, e);
+      }
+
+      subPaneLayout[i] = {
+        def,
+        index: i,
+        bandTop,
+        bandBottom,
+        bandHeight,
+        scaleTop,
+        scaleBottom,
+        zoom
+      };
+    }
+
+    wrapper._subPaneLayout = subPaneLayout;
+    this.renderSubPaneOverlays(wrapper);
+  }
+
+  /**
+   * Render interactive DOM splitters and separate right scales for sub-panes
+   */
+  renderSubPaneOverlays(wrapper) {
+    if (!wrapper || wrapper.destroyed) return;
+    const layer = document.getElementById(`ind-subpane-layer-${wrapper.id}`);
+    if (!layer) return;
+
+    if (this.hideAllIndicators || !wrapper._subPaneLayout || wrapper._subPaneLayout.length === 0) {
+      layer.innerHTML = '';
+      return;
+    }
+
+    const container = document.getElementById(`canvas-container-${wrapper.id}`);
+    if (!container) return;
+    const clientH = container.clientHeight;
+    const clientW = container.clientWidth;
+    if (clientH <= 0 || clientW <= 0) return;
+
+    // Accurate plot dimensions
+    const timeAxisH = 26;
+    const plotHeight = Math.max(40, clientH - timeAxisH);
+    const rightScaleW = 54;
+    const plotWidth = Math.max(40, clientW - rightScaleW);
+
+    layer.innerHTML = '';
+
+    wrapper._subPaneLayout.forEach((item, idx) => {
+      const topPx = Math.round(item.bandTop * plotHeight);
+      const heightPx = Math.round(item.bandHeight * plotHeight);
+
+      // 1. Draggable Horizontal Splitter Handle at the top of the sub-pane
+      const splitter = document.createElement('div');
+      splitter.className = 'ind-pane-splitter';
+      splitter.style.top = `${topPx}px`;
+      splitter.style.width = `${clientW}px`;
+      splitter.title = `გამყოფი: ჩაეჭიდეთ ${item.def.label}-ის ასაწევ/დასაწევად • 2x კლიკი: Auto-ზომა`;
+
+      const pill = document.createElement('span');
+      pill.className = 'ind-splitter-pill';
+      splitter.appendChild(pill);
+
+      // Splitter Drag Handler (Mouse & Touch)
+      this.attachSplitterDrag(splitter, wrapper, item, plotHeight);
+      layer.appendChild(splitter);
+
+      // 2. Sub-pane Label Tag (Top-left of the sub-pane)
+      const tag = document.createElement('span');
+      tag.className = 'ind-pane-tag';
+      tag.style.top = `${topPx + 4}px`;
+      tag.style.color = item.def.color;
+      tag.textContent = item.def.label;
+      tag.title = `${item.def.label} • დააჭირეთ გამოსართავად`;
+      tag.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.toggleIndicator(wrapper.id, item.def.id);
+      });
+      layer.appendChild(tag);
+
+      // 3. Separate Right-Scale Zone for this indicator
+      const scaleZone = document.createElement('div');
+      scaleZone.className = 'ind-scale-zone';
+      scaleZone.id = `ind-scale-${wrapper.id}-${item.def.id}`;
+      scaleZone.style.top = `${topPx}px`;
+      scaleZone.style.height = `${heightPx}px`;
+      scaleZone.style.width = `${rightScaleW}px`;
+      scaleZone.title = `${item.def.label} შკალა • დრაგინგით გაწელვა/შეკუმშვა • 2x კლიკი: Auto-შკალა`;
+
+      // Scale Zone Drag Handler (Mouse & Touch)
+      this.attachScaleZoneDrag(scaleZone, wrapper, item, plotHeight);
+      layer.appendChild(scaleZone);
+    });
+
+    // Refresh live labels and ticks
+    this.updateSubPaneScaleLabels(wrapper);
+  }
+
+  /**
+   * Splitter drag logic (resizes pane height)
+   */
+  attachSplitterDrag(splitter, wrapper, item, plotHeight) {
+    let startY = 0;
+    let startHeight = 0;
+    let isDragging = false;
+    let lastTap = 0;
+
+    const onStart = (clientY, e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      startY = clientY;
+      startHeight = item.bandHeight;
+      isDragging = true;
+      splitter.classList.add('dragging');
+
+      const onMove = (moveY) => {
+        if (!isDragging) return;
+        // Moving up (negative dy) increases sub-pane height
+        const dy = moveY - startY;
+        const deltaRatio = -dy / plotHeight;
+        const newH = Math.max(0.08, Math.min(0.52, startHeight + deltaRatio));
+        wrapper.config.subPaneHeights[item.def.scaleId] = Math.round(newH * 1000) / 1000;
+        this.updateScaleMargins(wrapper);
+      };
+
+      const onEnd = () => {
+        if (!isDragging) return;
+        isDragging = false;
+        splitter.classList.remove('dragging');
+        window.removeEventListener('mousemove', mouseMoveHandler);
+        window.removeEventListener('mouseup', mouseUpHandler);
+        window.removeEventListener('touchmove', touchMoveHandler);
+        window.removeEventListener('touchend', touchEndHandler);
+        if (window.app && window.app.saveCurrentState) {
+          window.app.saveCurrentState();
+        }
+      };
+
+      const mouseMoveHandler = (ev) => onMove(ev.clientY);
+      const mouseUpHandler = () => onEnd();
+      const touchMoveHandler = (ev) => {
+        if (ev.touches.length > 0) onMove(ev.touches[0].clientY);
+      };
+      const touchEndHandler = () => onEnd();
+
+      window.addEventListener('mousemove', mouseMoveHandler, { passive: false });
+      window.addEventListener('mouseup', mouseUpHandler);
+      window.addEventListener('touchmove', touchMoveHandler, { passive: false });
+      window.addEventListener('touchend', touchEndHandler);
+    };
+
+    splitter.addEventListener('mousedown', (e) => {
+      onStart(e.clientY, e);
+    });
+
+    splitter.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) {
+        const now = Date.now();
+        if (now - lastTap < 350) {
+          // Double tap -> reset height
+          e.preventDefault();
+          e.stopPropagation();
+          delete wrapper.config.subPaneHeights[item.def.scaleId];
+          this.updateScaleMargins(wrapper);
+          if (window.app && window.app.saveCurrentState) window.app.saveCurrentState();
+          return;
+        }
+        lastTap = now;
+        onStart(e.touches[0].clientY, e);
+      }
+    }, { passive: false });
+
+    splitter.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      delete wrapper.config.subPaneHeights[item.def.scaleId];
+      this.updateScaleMargins(wrapper);
+      if (window.app && window.app.saveCurrentState) {
+        window.app.saveCurrentState();
+      }
+    });
+  }
+
+  /**
+   * Scale zone drag logic (scales indicator amplitude vertically)
+   */
+  attachScaleZoneDrag(scaleZone, wrapper, item, plotHeight) {
+    let startY = 0;
+    let startZoom = 1.0;
+    let isDragging = false;
+    let lastTap = 0;
+
+    const onStart = (clientY, e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      startY = clientY;
+      startZoom = wrapper.config.subPaneZooms[item.def.scaleId] || 1.0;
+      isDragging = true;
+      scaleZone.classList.add('dragging');
+
+      const onMove = (moveY) => {
+        if (!isDragging) return;
+        // Dragging UP (negative dy) expands zoom (makes indicator taller)
+        // Dragging DOWN (positive dy) compresses zoom (makes indicator flatter)
+        const dy = moveY - startY;
+        const zoomDelta = -dy / (plotHeight * 0.35);
+        const newZoom = Math.max(0.25, Math.min(2.8, startZoom + zoomDelta));
+        wrapper.config.subPaneZooms[item.def.scaleId] = Math.round(newZoom * 100) / 100;
+        this.updateScaleMargins(wrapper);
+      };
+
+      const onEnd = () => {
+        if (!isDragging) return;
+        isDragging = false;
+        scaleZone.classList.remove('dragging');
+        window.removeEventListener('mousemove', mouseMoveHandler);
+        window.removeEventListener('mouseup', mouseUpHandler);
+        window.removeEventListener('touchmove', touchMoveHandler);
+        window.removeEventListener('touchend', touchEndHandler);
+        if (window.app && window.app.saveCurrentState) {
+          window.app.saveCurrentState();
+        }
+      };
+
+      const mouseMoveHandler = (ev) => onMove(ev.clientY);
+      const mouseUpHandler = () => onEnd();
+      const touchMoveHandler = (ev) => {
+        if (ev.touches.length > 0) onMove(ev.touches[0].clientY);
+      };
+      const touchEndHandler = () => onEnd();
+
+      window.addEventListener('mousemove', mouseMoveHandler, { passive: false });
+      window.addEventListener('mouseup', mouseUpHandler);
+      window.addEventListener('touchmove', touchMoveHandler, { passive: false });
+      window.addEventListener('touchend', touchEndHandler);
+    };
+
+    scaleZone.addEventListener('mousedown', (e) => {
+      onStart(e.clientY, e);
+    });
+
+    scaleZone.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) {
+        const now = Date.now();
+        if (now - lastTap < 350) {
+          // Double tap -> reset zoom
+          e.preventDefault();
+          e.stopPropagation();
+          delete wrapper.config.subPaneZooms[item.def.scaleId];
+          this.updateScaleMargins(wrapper);
+          if (window.app && window.app.saveCurrentState) window.app.saveCurrentState();
+          return;
+        }
+        lastTap = now;
+        onStart(e.touches[0].clientY, e);
+      }
+    }, { passive: false });
+
+    scaleZone.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      delete wrapper.config.subPaneZooms[item.def.scaleId];
+      this.updateScaleMargins(wrapper);
+      if (window.app && window.app.saveCurrentState) {
+        window.app.saveCurrentState();
+      }
+    });
+  }
+
+  /**
+   * Update scale level ticks and live value pill for each sub-pane
+   */
+  updateSubPaneScaleLabels(wrapper) {
+    if (!wrapper || wrapper.destroyed || !wrapper._subPaneLayout) return;
+    const container = document.getElementById(`canvas-container-${wrapper.id}`);
+    if (!container) return;
+    const plotHeight = Math.max(40, container.clientHeight - 26);
+
+    wrapper._subPaneLayout.forEach((item) => {
+      const scaleZone = document.getElementById(`ind-scale-${wrapper.id}-${item.def.id}`);
+      if (!scaleZone) return;
+
+      scaleZone.innerHTML = '';
+      const series = item.def.getSeries(wrapper);
+      if (!series) return;
+
+      const topPx = Math.round(item.bandTop * plotHeight);
+      const heightPx = Math.round(item.bandHeight * plotHeight);
+
+      // Render fixed or dynamic scale level ticks (e.g. 70, 50, 30 for RSI)
+      const levels = item.def.fixedLevels || [0];
+      levels.forEach((lvl) => {
         try {
-          wrapper.chart.priceScale(activeSubPanes[i]).applyOptions({
-            scaleMargins: { top: topMargin, bottom: bottomMargin }
-          });
+          const coord = series.priceToCoordinate(lvl);
+          if (coord !== null && !isNaN(coord)) {
+            const relY = Math.round(coord - topPx);
+            if (relY >= 4 && relY <= heightPx - 4) {
+              const tick = document.createElement('span');
+              tick.className = 'ind-scale-tick';
+              tick.style.top = `${relY}px`;
+              tick.textContent = lvl.toString();
+              scaleZone.appendChild(tick);
+            }
+          }
+        } catch (e) {}
+      });
+
+      // Render live value badge
+      let liveVal = null;
+      if (item.def.id === 'rsi' && wrapper.candles && wrapper.candles.length >= 14) {
+        // Find last valid RSI value
+        if (wrapper._lastRsiVal !== undefined) liveVal = wrapper._lastRsiVal;
+      } else if (item.def.id === 'macd' && wrapper._lastMacdVal !== undefined) {
+        liveVal = wrapper._lastMacdVal;
+      }
+
+      // If liveVal is available, render badge
+      if (liveVal !== null && !isNaN(liveVal)) {
+        try {
+          const liveY = series.priceToCoordinate(liveVal);
+          if (liveY !== null && !isNaN(liveY)) {
+            const relY = Math.max(8, Math.min(heightPx - 8, Math.round(liveY - topPx)));
+            const badge = document.createElement('span');
+            badge.className = 'ind-scale-live';
+            badge.style.top = `${relY}px`;
+            badge.style.backgroundColor = item.def.color;
+            badge.textContent = item.def.formatVal ? item.def.formatVal(liveVal) : liveVal.toFixed(1);
+            scaleZone.appendChild(badge);
+          }
         } catch (e) {}
       }
-    }
+    });
   }
+
 
   /**
    * Update Floating Indicator Pill Bar on Chart Canvas
@@ -776,12 +1300,15 @@ class ChartManager {
         ? '<svg class="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>'
         : '<svg class="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m2 2 20 20"/><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/></svg>';
 
+      const safeLabel = this.escapeHtml(item.label);
+      const safeId = this.escapeHtml(item.id);
+
       return `
         <span class="ind-pill ${item.class} ${isEnabled ? 'active' : 'disabled'}"
-              title="დააჭირეთ ${item.label}-ის ${isEnabled ? 'გამოსართავად' : 'ჩასართავად'}"
-              onclick="event.stopPropagation(); window.chartManager.toggleIndicator(${wrapper.id}, '${item.id}')">
+              title="დააჭირეთ ${safeLabel}-ის ${isEnabled ? 'გამოსართავად' : 'ჩასართავად'}"
+              onclick="event.stopPropagation(); window.chartManager.toggleIndicator(${wrapper.id}, '${safeId}')">
           ${eyeIcon}
-          <span>${item.label}</span>
+          <span>${safeLabel}</span>
         </span>
       `;
     }).join('');
@@ -807,7 +1334,7 @@ class ChartManager {
     const btn = document.getElementById(`btn-${indId}-${chartId}`);
     if (btn) btn.classList.toggle('active', newState);
 
-    this.applyDataToChart(wrapper, wrapper.candles);
+    this.applyDataToChart(wrapper, wrapper.candles, false);
     if (window.app && window.app.saveCurrentState) {
       window.app.saveCurrentState();
     }
@@ -853,7 +1380,7 @@ class ChartManager {
       const btn = document.getElementById(`btn-${indId}-${wrapper.id}`);
       if (btn) btn.classList.toggle('active', targetState);
 
-      this.applyDataToChart(wrapper, wrapper.candles);
+      this.applyDataToChart(wrapper, wrapper.candles, false);
     });
 
     // Update global buttons in top nav if present
@@ -934,6 +1461,8 @@ class ChartManager {
    * Load Historical Klines and connect WebSocket
    */
   async loadChartData(wrapper) {
+    if (!wrapper || wrapper.destroyed) return;
+    const reqToken = (wrapper._loadToken = (wrapper._loadToken || 0) + 1);
     const { id, config } = wrapper;
     const loader = document.getElementById(`loader-${id}`);
     if (loader) loader.style.display = 'flex';
@@ -952,13 +1481,20 @@ class ChartManager {
         500
       );
 
+      if (reqToken !== wrapper._loadToken || wrapper.destroyed) return;
+
       wrapper.candles = klines;
       const isFallback = Boolean(klines && klines.length > 0 && klines[0].isFallback);
       const offlineBadge = document.getElementById(`offline-badge-${id}`);
       if (offlineBadge) {
         offlineBadge.style.display = isFallback ? 'inline-block' : 'none';
       }
-      this.applyDataToChart(wrapper, klines);
+      this.applyDataToChart(wrapper, klines, true);
+
+      if (wrapper.unsubscribeWs) {
+        wrapper.unsubscribeWs();
+        wrapper.unsubscribeWs = null;
+      }
 
       // Subscribe to real-time tick updates
       wrapper.unsubscribeWs = window.dataFeedManager.subscribeKlines(
@@ -967,27 +1503,31 @@ class ChartManager {
         config.symbol,
         config.interval,
         (liveCandle) => {
+          if (reqToken !== wrapper._loadToken || wrapper.destroyed) return;
           this.handleLiveCandle(wrapper, liveCandle);
         }
       );
     } catch (e) {
       console.warn(`[ChartManager] Error loading chart ${id}:`, e);
     } finally {
-      if (loader) loader.style.display = 'none';
+      if (reqToken === wrapper._loadToken && loader) {
+        loader.style.display = 'none';
+      }
     }
   }
 
   /**
    * Apply calculated indicator series to the chart
    */
-  applyDataToChart(wrapper, candles) {
-    if (!candles || candles.length === 0) return;
+  applyDataToChart(wrapper, candles, resetView = true) {
+    if (!candles || candles.length === 0 || !wrapper || wrapper.destroyed) return;
 
     let displayCandles = candles;
     if (wrapper.config.chartType === 'heikinashi') {
       displayCandles = IndicatorsEngine.convertToHeikinAshi(candles);
       if (displayCandles.length > 0) {
         wrapper._lastHaBar = displayCandles[displayCandles.length - 1];
+        wrapper._prevHaBar = displayCandles.length >= 2 ? displayCandles[displayCandles.length - 2] : displayCandles[displayCandles.length - 1];
       }
     } else if (wrapper.config.chartType === 'line' || wrapper.config.chartType === 'area') {
       displayCandles = candles.map((c) => ({ time: c.time, value: c.close }));
@@ -995,16 +1535,18 @@ class ChartManager {
 
     wrapper.mainSeries.setData(displayCandles);
 
-    // Maintain uniform standard right margin offset across all charts & force autoscale
-    try {
-      wrapper.chart.priceScale('right').applyOptions({
-        autoScale: true
-      });
-      wrapper.chart.timeScale().applyOptions({
-        rightOffset: this.defaultRightOffset || 12
-      });
-      wrapper.chart.timeScale().fitContent();
-    } catch (e) {}
+    // Maintain uniform standard right margin offset across all charts & force autoscale on new data
+    if (resetView) {
+      try {
+        wrapper.chart.priceScale('right').applyOptions({
+          autoScale: true
+        });
+        wrapper.chart.timeScale().applyOptions({
+          rightOffset: this.defaultRightOffset || 12
+        });
+        wrapper.chart.timeScale().fitContent();
+      } catch (e) {}
+    }
 
     // Update dynamic scale margins
     this.updateScaleMargins(wrapper);
@@ -1065,8 +1607,10 @@ class ChartManager {
       if (hasRSI) {
         const rsi = IndicatorsEngine.calculateRSI(candles, 14);
         wrapper.rsiSeries.setData(rsi);
+        if (rsi.length > 0) wrapper._lastRsiVal = rsi[rsi.length - 1].value;
       } else {
         wrapper.rsiSeries.setData([]);
+        wrapper._lastRsiVal = undefined;
       }
 
       // 4. Stochastic RSI
@@ -1092,10 +1636,12 @@ class ChartManager {
         wrapper.macdSeries.line.setData(macd.macd);
         wrapper.macdSeries.signal.setData(macd.signal);
         wrapper.macdSeries.hist.setData(macd.hist);
+        if (macd.macd.length > 0) wrapper._lastMacdVal = macd.macd[macd.macd.length - 1].value;
       } else {
         wrapper.macdSeries.line.setData([]);
         wrapper.macdSeries.signal.setData([]);
         wrapper.macdSeries.hist.setData([]);
+        wrapper._lastMacdVal = undefined;
       }
 
       // 6. Fractal Harmonic
@@ -1267,6 +1813,9 @@ class ChartManager {
 
     // Render Auction Market Theory (VPVR & Session TPO)
     this.renderAuctionMarketTheory(wrapper);
+
+    // Update Sub-pane scale labels and live pills
+    this.updateSubPaneScaleLabels(wrapper);
   }
 
   handleLiveCandle(wrapper, liveCandle) {
@@ -1312,11 +1861,12 @@ class ChartManager {
           value: barToUpdate.close
         });
       } else if (chartType === 'heikinashi') {
-        const candles = wrapper.candles;
-        const len = candles.length;
-        const prevHA = (len >= 2 && wrapper._lastHaBar) ? wrapper._lastHaBar : null;
+        if (isNewBar && wrapper._lastHaBar) {
+          wrapper._prevHaBar = wrapper._lastHaBar;
+        }
+        const baseHa = wrapper._prevHaBar || wrapper._lastHaBar;
         const haClose = (barToUpdate.open + barToUpdate.high + barToUpdate.low + barToUpdate.close) / 4;
-        const haOpen = prevHA ? (prevHA.open + prevHA.close) / 2 : (barToUpdate.open + barToUpdate.close) / 2;
+        const haOpen = baseHa ? (baseHa.open + baseHa.close) / 2 : (barToUpdate.open + barToUpdate.close) / 2;
         const haHigh = Math.max(barToUpdate.high, haOpen, haClose);
         const haLow = Math.min(barToUpdate.low, haOpen, haClose);
         const haBar = {
@@ -1353,8 +1903,10 @@ class ChartManager {
       this.updateLiveIndicators(wrapper);
     }
 
-    // Check alerts
-    window.alertsManager.checkPrice(wrapper.config.symbol, liveCandle.close);
+    // Check alerts (only on authentic live ticks)
+    if (!liveCandle.isFallback && !liveCandle.isSynthetic && window.alertsManager) {
+      window.alertsManager.checkPrice(wrapper.config.symbol, liveCandle.close);
+    }
 
     // Update header ticker
     this.updateHeaderTicker(wrapper.id, liveCandle);
@@ -1387,17 +1939,23 @@ class ChartManager {
       try {
         const rsiData = IndicatorsEngine.calculateRSI(candles, 14);
         wrapper.rsiSeries.setData(rsiData);
+        if (rsiData.length > 0) wrapper._lastRsiVal = rsiData[rsiData.length - 1].value;
       } catch (e) {}
     }
 
     if (wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled)) {
       try {
         const macdData = IndicatorsEngine.calculateMACD(candles, 12, 26, 9);
-        wrapper.macdSeries.line.setData(macdData.line);
+        wrapper.macdSeries.line.setData(macdData.macd);
         wrapper.macdSeries.signal.setData(macdData.signal);
-        wrapper.macdSeries.hist.setData(macdData.histogram);
-      } catch (e) {}
+        wrapper.macdSeries.hist.setData(macdData.hist);
+        if (macdData.macd.length > 0) wrapper._lastMacdVal = macdData.macd[macdData.macd.length - 1].value;
+      } catch (e) {
+        console.warn(`[ChartManager] Live MACD update error for chart ${wrapper.id}:`, e);
+      }
     }
+
+    this.updateSubPaneScaleLabels(wrapper);
   }
 
   updateHeaderTicker(id, candle) {
@@ -1605,7 +2163,7 @@ class ChartManager {
         if (!time) {
           wrapper.chart.clearCrosshairPosition();
         } else {
-          const candle = wrapper.candles.find((x) => x.time === time);
+          const candle = this.findCandleByTime(wrapper.candles, time);
           const price = candle ? candle.close : wrapper.candles[wrapper.candles.length - 1].close;
           wrapper.chart.setCrosshairPosition(price, time, wrapper.mainSeries);
         }
@@ -1683,9 +2241,46 @@ class ChartManager {
   }
 
   /**
+   * Cycle color link group: none -> red -> blue -> green -> none
+   */
+  cycleLinkGroup(id) {
+    const wrapper = this.charts.get(id);
+    if (!wrapper) return;
+    const groups = ['none', 'red', 'blue', 'green'];
+    const current = wrapper.config.linkGroup || 'none';
+    const nextIdx = (groups.indexOf(current) + 1) % groups.length;
+    const nextGroup = groups[nextIdx];
+    wrapper.config.linkGroup = nextGroup;
+    this.updateLinkGroupUI(id, nextGroup);
+
+    if (window.showToast) {
+      const label = nextGroup === 'none' ? 'გამორთულია' : `${nextGroup.toUpperCase()} ჯგუფი`;
+      window.showToast('ჯგუფური ბმული', `ჩარტი #${id + 1}: ${label}`, 'info');
+    }
+
+    if (window.app && window.app.saveCurrentState) {
+      window.app.saveCurrentState();
+    }
+  }
+
+  updateLinkGroupUI(id, group) {
+    const btn = document.getElementById(`link-group-btn-${id}`);
+    if (!btn) return;
+    btn.dataset.group = group;
+    btn.className = `btn-link-group group-${group}`;
+    const titles = {
+      none: 'ჯგუფური ბმული: გამორთულია (დააჭირეთ ფერის ასარჩევად)',
+      red: 'ჯგუფური ბმული: წითელი ჯგუფი (სიმბოლო და TF სინქრონიზდება)',
+      blue: 'ჯგუფური ბმული: ლურჯი ჯგუფი (სიმბოლო და TF სინქრონიზდება)',
+      green: 'ჯგუფური ბმული: მწვანე ჯგუფი (სიმბოლო და TF სინქრონიზდება)'
+    };
+    btn.title = titles[group] || titles.none;
+  }
+
+  /**
    * Change interval for a specific chart
    */
-  async changeChartInterval(id, interval, saveState = true) {
+  async changeChartInterval(id, interval, saveState = true, syncGroup = true) {
     const wrapper = this.charts.get(id);
     if (!wrapper) return;
 
@@ -1714,6 +2309,20 @@ class ChartManager {
 
     await this.loadChartData(wrapper);
 
+    // Propagate to other charts in the same color link group
+    if (syncGroup && wrapper.config.linkGroup && wrapper.config.linkGroup !== 'none') {
+      const grp = wrapper.config.linkGroup;
+      const groupPromises = [];
+      this.charts.forEach((otherWrapper, otherId) => {
+        if (otherId !== id && otherWrapper.config?.linkGroup === grp) {
+          groupPromises.push(this.changeChartInterval(otherId, interval, false, false));
+        }
+      });
+      if (groupPromises.length > 0) {
+        await Promise.all(groupPromises);
+      }
+    }
+
     if (saveState && window.app && window.app.saveCurrentState) {
       window.app.saveCurrentState();
     }
@@ -1722,7 +2331,7 @@ class ChartManager {
   /**
    * Change symbol for a specific chart
    */
-  async changeChartSymbol(id, symbol, exchange = 'binance', marketType = 'spot') {
+  async changeChartSymbol(id, symbol, exchange = 'binance', marketType = 'spot', syncGroup = true) {
     const wrapper = this.charts.get(id);
     if (!wrapper) return;
 
@@ -1761,6 +2370,20 @@ class ChartManager {
 
     if (window.drawingEngine) {
       window.drawingEngine.renderChartDrawings(wrapper);
+    }
+
+    // Propagate to other charts in the same color link group
+    if (syncGroup && wrapper.config.linkGroup && wrapper.config.linkGroup !== 'none') {
+      const grp = wrapper.config.linkGroup;
+      const groupPromises = [];
+      this.charts.forEach((otherWrapper, otherId) => {
+        if (otherId !== id && otherWrapper.config?.linkGroup === grp) {
+          groupPromises.push(this.changeChartSymbol(otherId, symbol, exchange, marketType, false));
+        }
+      });
+      if (groupPromises.length > 0) {
+        await Promise.all(groupPromises);
+      }
     }
   }
 
@@ -1824,7 +2447,7 @@ class ChartManager {
   toggleCleanMode() {
     this.hideAllIndicators = !this.hideAllIndicators;
     this.charts.forEach((wrapper) => {
-      this.applyDataToChart(wrapper, wrapper.candles);
+      this.applyDataToChart(wrapper, wrapper.candles, false);
     });
     return this.hideAllIndicators;
   }
@@ -1983,6 +2606,7 @@ class ChartManager {
           const h = canvasEl.clientHeight;
           if (w > 0 && h > 0) {
             wrapper.chart.applyOptions({ width: w, height: h });
+            this.renderSubPaneOverlays(wrapper);
           }
         }
       });
@@ -2009,6 +2633,21 @@ class ChartManager {
    */
   renderAuctionMarketTheory(wrapper) {
     if (!wrapper || !wrapper.chart) return;
+    if (this.hideAllIndicators) return;
+
+    const hasVPVR = wrapper.config?.indicators?.some((i) => i.id === 'vpvr' && i.enabled);
+    const hasTPO = wrapper.config?.indicators?.some((i) => i.id === 'tpo' && i.enabled);
+    if (!hasVPVR && !hasTPO) {
+      const canvas = wrapper.amtCanvas || document.getElementById(`amt-canvas-${wrapper.id}`);
+      if (canvas && canvas.width > 0 && canvas.height > 0) {
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      return;
+    }
+
+    if (!wrapper.candles || wrapper.candles.length === 0 || !window.VolumeProfileEngine) return;
+
     const canvas = wrapper.amtCanvas || document.getElementById(`amt-canvas-${wrapper.id}`);
     if (!canvas) return;
     const container = document.getElementById(`canvas-container-${wrapper.id}`);
@@ -2029,13 +2668,6 @@ class ChartManager {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.scale(dpr, dpr);
-
-    if (this.hideAllIndicators) return;
-    if (!wrapper.candles || wrapper.candles.length === 0 || !window.VolumeProfileEngine) return;
-
-    const hasVPVR = wrapper.config.indicators.some((i) => i.id === 'vpvr' && i.enabled);
-    const hasTPO = wrapper.config.indicators.some((i) => i.id === 'tpo' && i.enabled);
-    if (!hasVPVR && !hasTPO) return;
 
     const timeScale = wrapper.chart.timeScale();
     const visibleRange = timeScale.getVisibleRange();
@@ -2156,7 +2788,14 @@ class ChartManager {
     if (hasTPO) {
       const tpoConfig = wrapper.config.indicators.find((i) => i.id === 'tpo');
       const tpoRowCount = tpoConfig?.params?.rowCount || 45;
-      const tpoSessions = window.VolumeProfileEngine.calculateTPO(wrapper.candles, { rowCount: tpoRowCount, vaPercent: 0.70 });
+      const lastCandle = wrapper.candles[wrapper.candles.length - 1];
+      const cacheKey = `${wrapper.candles.length}_${lastCandle?.time}_${lastCandle?.close}_${tpoRowCount}`;
+      let tpoSessions = wrapper._tpoCacheKey === cacheKey ? wrapper._tpoCache : null;
+      if (!tpoSessions) {
+        tpoSessions = window.VolumeProfileEngine.calculateTPO(wrapper.candles, { rowCount: tpoRowCount, vaPercent: 0.70 });
+        wrapper._tpoCache = tpoSessions;
+        wrapper._tpoCacheKey = cacheKey;
+      }
 
       if (tpoSessions && tpoSessions.length > 0) {
         tpoSessions.forEach((sess) => {

@@ -118,9 +118,8 @@ class IndicatorsEngine {
     avgGain /= period;
     avgLoss /= period;
 
-    let rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
-    let rsi = 100 - (100 / (1 + rs));
-    results.push({ time: data[period].time, value: rsi });
+    const initialRsi = avgLoss === 0 ? 100 : (avgGain === 0 ? 0 : 100 - (100 / (1 + (avgGain / avgLoss))));
+    results.push({ time: data[period].time, value: initialRsi });
 
     for (let i = period + 1; i < data.length; i++) {
       const prev = typeof data[i - 1] === 'number' ? data[i - 1] : data[i - 1][source];
@@ -133,8 +132,7 @@ class IndicatorsEngine {
       avgGain = (avgGain * (period - 1) + gain) / period;
       avgLoss = (avgLoss * (period - 1) + loss) / period;
 
-      rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
-      rsi = 100 - (100 / (1 + rs));
+      const rsi = avgLoss === 0 ? 100 : (avgGain === 0 ? 0 : 100 - (100 / (1 + (avgGain / avgLoss))));
 
       results.push({ time: data[i].time, value: rsi });
     }
@@ -468,6 +466,7 @@ class IndicatorsEngine {
     });
     const sigSeries = this.calculateEMA(macdSeries, sigLen, 'value');
     const sigMap = new Map(sigSeries.map((x) => [x.time, x.value]));
+    const macdMap = new Map(macdSeries.map((x) => [x.time, x.value]));
 
     const calcFD = (arr, idx, length = 20) => {
       let hh = -Infinity, ll = Infinity;
@@ -496,7 +495,7 @@ class IndicatorsEngine {
 
     for (let i = 25; i < candles.length; i++) {
       const time = candles[i].time;
-      const m = macdSeries.find((x) => x.time === time)?.value;
+      const m = macdMap.get(time);
       const s = sigMap.get(time);
       const r = rsiMap.get(time);
       const c = cciMap.get(time);
@@ -710,7 +709,7 @@ class IndicatorsEngine {
       return { combined: [], piCycle: [], positionSize: [], signals: [] };
     }
 
-    const useWeeklyData = params.useWeeklyData !== undefined ? params.useWeeklyData : true;
+    const useWeeklyData = params.useWeeklyData !== undefined ? params.useWeeklyData : false;
     const timeframeMultiplier = useWeeklyData ? 7 : 1;
 
     // 1. RSI (14)
@@ -781,10 +780,11 @@ class IndicatorsEngine {
       adNormMap.set(adList[i].time, Math.max(0, Math.min(100, norm)));
     }
 
-    // 8. Pi Cycle calculations
+    // 8. Pi Cycle calculations: 111 DMA vs 2 * 350 DMA
     const p350 = Math.max(10, Math.round(350 / timeframeMultiplier));
     const p111 = Math.max(5, Math.round(111 / timeframeMultiplier));
-    const ma350List = this.calculateSMA(candles, p350, 'close');
+    const ma350Raw = this.calculateSMA(candles, p350, 'close');
+    const ma350List = ma350Raw.map((x) => ({ time: x.time, value: x.value * 2 }));
     const ma111List = this.calculateSMA(candles, p111, 'close');
     const ma350Map = new Map(ma350List.map((x) => [x.time, x.value]));
     const ma111Map = new Map(ma111List.map((x) => [x.time, x.value]));
@@ -821,7 +821,7 @@ class IndicatorsEngine {
                          ad * 0.10);
 
       const m111 = ma111Map.get(time) || c.close;
-      const m350 = ma350Map.get(time) || c.close;
+      const m350 = ma350Map.get(time) || (c.close * 2);
       const piRatio = m350 === 0 ? 1 : m111 / m350;
       const piNormalized = (piRatio - 0.9) * 100;
 

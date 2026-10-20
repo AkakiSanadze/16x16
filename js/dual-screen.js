@@ -6,6 +6,7 @@
  */
 class DualScreenManager {
   constructor() {
+    this.windowId = 'win_' + Math.random().toString(36).slice(2, 10);
     this.channelName = '16x16_dual_screen_sync';
     this.channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(this.channelName) : null;
 
@@ -33,6 +34,7 @@ class DualScreenManager {
     try {
       this.channel.postMessage({
         ...msg,
+        senderId: this.windowId,
         senderRole: this.screenRole,
         timestamp: Date.now()
       });
@@ -49,7 +51,7 @@ class DualScreenManager {
 
     this.channel.onmessage = (event) => {
       const data = event.data;
-      if (!data || data.senderRole === this.screenRole) return;
+      if (!data || data.senderId === this.windowId) return;
 
       this.peerLastSeen = Date.now();
 
@@ -229,6 +231,17 @@ class DualScreenManager {
       'MultiChart_Screen2',
       `width=${width},height=${height},menubar=no,toolbar=no,location=no,status=no`
     );
+
+    if (!this.secondaryWindow) {
+      if (window.showToast) {
+        window.showToast(
+          'Popup დაიბლოკა ⚠️',
+          'გთხოვთ ბრაუზერის მისამართების ზოლში დაუშვათ Pop-up ფანჯრები მეორე ეკრანის გასახსნელად.',
+          'error'
+        );
+      }
+      return;
+    }
 
     if (mode === 'split_8_8') {
       window.chartManager.setScreenMode('screen1', '2x4');

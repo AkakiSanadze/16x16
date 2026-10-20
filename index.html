@@ -2,7 +2,7 @@
 <html lang="ka">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>16x16 Multi-Chart Pro Terminal</title>
   
   <!-- Favicons & App Icons -->
@@ -20,9 +20,9 @@
   <meta name="apple-mobile-web-app-title" content="16x16 Pro">
 
   <!-- Stylesheets -->
-  <link rel="stylesheet" href="css/app.css?v=32">
-  <link rel="stylesheet" href="css/components.css?v=32">
-  <link rel="stylesheet" href="css/mobile.css?v=32">
+  <link rel="stylesheet" href="css/app.css?v=34">
+  <link rel="stylesheet" href="css/components.css?v=34">
+  <link rel="stylesheet" href="css/mobile.css?v=34">
 </head>
 <body class="theme-dark">
   <div id="app-root">
@@ -412,6 +412,12 @@
 
     <!-- Mobile Bottom Navigation Bar (Visible on mobile <= 768px) -->
     <nav id="mobile-bottom-bar" class="mobile-bottom-bar">
+      <button id="mob-btn-collapse-bar" class="mob-btn-collapse-bar" title="ქვედა პანელის ჩაკეცვა / გაშლა" aria-label="ქვედა პანელის ჩაკეცვა">
+        <span class="mob-collapse-grip"></span>
+        <span class="mob-collapse-icon" id="mob-collapse-icon">▾</span>
+        <span class="mob-collapse-text">პანელი</span>
+      </button>
+
       <!-- Row 1: Chart Tracker & Switcher (1-16) -->
       <div class="mob-bar-row-charts">
         <button id="mob-chart-prev" class="mob-btn-nav" title="წინა ჩარტი">◀</button>

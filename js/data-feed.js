@@ -219,6 +219,7 @@ class DataFeedManager {
    */
   static aggregateKlines(rawKlines, targetInterval) {
     if (!rawKlines || rawKlines.length === 0) return [];
+    const isFallback = Boolean(rawKlines[0]?.isFallback);
     const result = [];
     let cur = null;
 
@@ -235,12 +236,14 @@ class DataFeedManager {
           volume: bar.volume,
           color: bar.close >= bar.open ? '#089981' : '#f23645'
         };
+        if (isFallback) cur.isFallback = true;
       } else {
         cur.high = Math.max(cur.high, bar.high);
         cur.low = Math.min(cur.low, bar.low);
         cur.close = bar.close;
         cur.volume += bar.volume;
         cur.color = cur.close >= cur.open ? '#089981' : '#f23645';
+        if (isFallback) cur.isFallback = true;
       }
     }
     if (cur) result.push(cur);
@@ -388,40 +391,68 @@ class DataFeedManager {
             if (res1.ok) {
               const data1 = await res1.json();
               allDaily = [...data1];
-              if (data1.length > 0) {
-                const earliest = parseInt(data1[0][0], 10);
-                const res2 = await fetch(`https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=1d&limit=1000&to=${earliest - 1}`);
-                if (res2.ok) {
-                  const data2 = await res2.json();
-                  allDaily = [...data2, ...allDaily];
-                }
+              let earliest = data1.length > 0 ? parseInt(data1[0][0], 10) : 0;
+              let page = 0;
+              while (earliest > 1500000000 && page < 5) {
+                page++;
+                const resNext = await fetch(`https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=1d&limit=1000&to=${earliest - 1}`);
+                if (!resNext.ok) break;
+                const dataNext = await resNext.json();
+                if (!Array.isArray(dataNext) || dataNext.length === 0) break;
+                allDaily = [...dataNext, ...allDaily];
+                const nextEarliest = parseInt(dataNext[0][0], 10);
+                if (nextEarliest >= earliest) break;
+                earliest = nextEarliest;
               }
             }
           } catch (e) {
             console.warn('[DataFeed] Gate.io daily fetch warning:', e);
           }
 
-          if (allDaily.length === 0) throw new Error('Gate.io daily empty');
-
-          const gateDaily = allDaily.map((item) => ({
-            time: parseInt(item[0], 10),
-            open: parseFloat(item[5]),
-            high: parseFloat(item[3]),
-            low: parseFloat(item[4]),
-            close: parseFloat(item[2]),
-            volume: parseFloat(item[6]),
-            color: parseFloat(item[2]) >= parseFloat(item[5]) ? '#089981' : '#f23645'
-          }));
+          // Merge with Bitstamp historical daily (2011-2018) for complete macro depth
+          let bitstampHistory = [];
+          try {
+            bitstampHistory = await this.fetchBitstampDailyFull();
+          } catch (e) {}
 
           const dMap = new Map();
-          gateDaily.forEach((c) => dMap.set(c.time, c));
+          if (bitstampHistory && bitstampHistory.length > 0) {
+            bitstampHistory.forEach((c) => dMap.set(c.time, c));
+          }
+
+          if (allDaily.length > 0) {
+            allDaily.forEach((item) => {
+              const time = parseInt(item[0], 10);
+              const open = parseFloat(item[5]);
+              const high = parseFloat(item[3]);
+              const low = parseFloat(item[4]);
+              const close = parseFloat(item[2]);
+              const volume = parseFloat(item[6]);
+              dMap.set(time, {
+                time,
+                open,
+                high,
+                low,
+                close,
+                volume,
+                color: close >= open ? '#089981' : '#f23645'
+              });
+            });
+          }
+
           const cleanDaily = Array.from(dMap.values()).sort((a, b) => a.time - b.time);
+          if (cleanDaily.length === 0) throw new Error('Gate.io daily empty');
 
           if (interval === '1d') {
             result = cleanDaily;
           } else {
             result = DataFeedManager.aggregateKlines(cleanDaily, interval);
           }
+        } else if (['3m', '2h', '6h', '12h'].includes(interval)) {
+          const baseMap = { '3m': { base: '1m', mult: 3 }, '2h': { base: '1h', mult: 2 }, '6h': { base: '1h', mult: 6 }, '12h': { base: '4h', mult: 3 } };
+          const cfg = baseMap[interval];
+          const rawBars = await this.fetchGateioKlines(cfg.base, Math.min(1000, limit * cfg.mult));
+          result = DataFeedManager.aggregateKlines(rawBars, interval);
         } else {
           const gateInterval = this.getExchangeInterval('gateio', interval);
           const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=${gateInterval}&limit=${Math.min(limit, 1000)}`;
@@ -547,6 +578,7 @@ class DataFeedManager {
             low,
             close,
             volume,
+            isSynthetic: isFutures && interval === '1s',
             color: close >= open ? '#089981' : '#f23645'
           };
         });
@@ -979,7 +1011,7 @@ class DataFeedManager {
       activeExchange = 'bybit';
     }
 
-    if (activeExchange === 'bybit' && interval === '1s') {
+    if ((activeExchange === 'bybit' || (activeExchange === 'binance' && marketType === 'futures')) && interval === '1s') {
       const fallback1mCallback = (baseCandle) => {
         callback({
           ...baseCandle,
@@ -987,6 +1019,30 @@ class DataFeedManager {
         });
       };
       return this.subscribeKlines(activeExchange, marketType, symbol, '1m', fallback1mCallback);
+    }
+
+    const gateSynthMap = {
+      '3m': '1m',
+      '2h': '1h',
+      '6h': '1h',
+      '12h': '4h'
+    };
+    if (activeExchange === 'gateio' && gateSynthMap[interval]) {
+      const baseInterval = gateSynthMap[interval];
+      const syntheticCallback = (baseCandle) => {
+        const bucketTime = DataFeedManager.getBucketTime(baseCandle.time, interval);
+        callback({
+          time: bucketTime,
+          open: baseCandle.open,
+          high: baseCandle.high,
+          low: baseCandle.low,
+          close: baseCandle.close,
+          volume: baseCandle.volume,
+          isSynthetic: true,
+          color: baseCandle.close >= baseCandle.open ? '#089981' : '#f23645'
+        });
+      };
+      return this.subscribeKlines(activeExchange, marketType, symbol, baseInterval, syntheticCallback);
     }
 
     if (['3d', '5d', '2w', '3M', '6M', '1Y', '12M'].includes(interval) || (activeExchange === 'bitstamp' && interval === '1w')) {
@@ -998,11 +1054,19 @@ class DataFeedManager {
       let lastBaseVolume = 0;
       const syntheticCallback = (baseCandle) => {
         const bucketTime = DataFeedManager.getBucketTime(baseCandle.time, interval);
-        const volumeDelta = (baseCandle.time === lastBaseTime)
-          ? Math.max(0, (baseCandle.volume || 0) - lastBaseVolume)
-          : (baseCandle.volume || 0);
-        lastBaseTime = baseCandle.time;
-        lastBaseVolume = baseCandle.volume || 0;
+        let volumeDelta = 0;
+        if (lastBaseTime === 0) {
+          lastBaseTime = baseCandle.time;
+          lastBaseVolume = baseCandle.volume || 0;
+          volumeDelta = 0;
+        } else if (baseCandle.time === lastBaseTime) {
+          volumeDelta = Math.max(0, (baseCandle.volume || 0) - lastBaseVolume);
+          lastBaseVolume = baseCandle.volume || 0;
+        } else {
+          lastBaseTime = baseCandle.time;
+          lastBaseVolume = baseCandle.volume || 0;
+          volumeDelta = baseCandle.volume || 0;
+        }
 
         callback({
           time: bucketTime,

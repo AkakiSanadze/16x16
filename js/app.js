@@ -17,20 +17,9 @@ class AppController {
   async init() {
     console.log('[App] Initializing 16x16 Multi-Chart Terminal...');
 
-    // 1. Purge legacy caches and register PWA Service Worker
-    if ('caches' in window) {
-      caches.keys().then((keys) => {
-        keys.forEach((key) => {
-          if (key !== 'multi-chart-16x16-v30') {
-            console.log('[Cache] Purging outdated cache:', key);
-            caches.delete(key);
-          }
-        });
-      });
-    }
-
+    // 1. Register PWA Service Worker (cache lifecycle managed in sw.js)
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=31').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=34').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
@@ -111,52 +100,54 @@ class AppController {
         this.allWorkspaces.push(JSON.parse(JSON.stringify(defWs)));
         needsSave = true;
       } else {
-        const existing = this.allWorkspaces[idx];
-        let shouldReset = false;
+        const schemaVer = localStorage.getItem('16x16_preset_schema_v');
+        if (schemaVer !== '32') {
+          const existing = this.allWorkspaces[idx];
+          let shouldReset = false;
 
-        if (defWs.id === 'top-16-crypto') {
-          // If fewer than 14 distinct symbols (e.g. all became VVVUSDT from past auto-save) or wrong intervals
-          const distinct = new Set(existing.charts?.map((c) => c.symbol));
-          const hasOld = existing.charts && existing.charts.some((c) => deprecatedCoins[c.symbol]);
-          const wrongIntervals = existing.charts && existing.charts.some((c) => c.interval !== '15m');
-          if (distinct.size < 14 || hasOld || wrongIntervals) {
-            shouldReset = true;
+          if (defWs.id === 'top-16-crypto') {
+            const distinct = new Set(existing.charts?.map((c) => c.symbol));
+            const hasOld = existing.charts && existing.charts.some((c) => deprecatedCoins[c.symbol]);
+            const wrongIntervals = existing.charts && existing.charts.some((c) => c.interval !== '15m');
+            if (distinct.size < 14 || hasOld || wrongIntervals) {
+              shouldReset = true;
+            }
+          } else if (defWs.id === 'btc-big-tf') {
+            const nonBtc = existing.charts?.some((c) => c.symbol !== 'BTCUSDT');
+            const missingGaussian = existing.charts?.some((c) => !c.indicators?.some((ind) => ind.id === 'gaussian' && ind.enabled));
+            const wrongLayout = existing.layout !== '2x4';
+            if (wrongLayout) {
+              existing.layout = '2x4';
+              needsSave = true;
+            }
+            if (nonBtc || missingGaussian) shouldReset = true;
+          } else if (defWs.id === 'btc-macro-longest') {
+            const nonGate = existing.charts?.some((c) => c.symbol !== 'BTC_USDT' || c.exchange !== 'gateio');
+            if (nonGate || existing.layout !== '2x4') shouldReset = true;
+          } else if (defWs.id === 'btc-bitstamp-macro') {
+            const nonBitstamp = existing.charts?.some((c) => c.symbol !== 'BTCUSD' || c.exchange !== 'bitstamp');
+            if (nonBitstamp || existing.layout !== '2x4') shouldReset = true;
+          } else if (defWs.id === 'btc-16-tf' || defWs.id === 'btc-swing-confluence') {
+            const nonBtc = existing.charts?.some((c) => c.symbol !== 'BTCUSDT');
+            const missingGaussian = existing.charts?.some((c) => !c.indicators?.some((ind) => ind.id === 'gaussian' && ind.enabled));
+            if (nonBtc || missingGaussian) shouldReset = true;
+          } else if (defWs.id === 'scalper-2x2') {
+            if (!existing.charts || existing.charts.length < 4) shouldReset = true;
           }
-        } else if (defWs.id === 'btc-big-tf') {
-          // All charts should be BTCUSDT, Gaussian Channel enabled, and layout 2x4
-          const nonBtc = existing.charts?.some((c) => c.symbol !== 'BTCUSDT');
-          const missingGaussian = existing.charts?.some((c) => !c.indicators?.some((ind) => ind.id === 'gaussian' && ind.enabled));
-          const wrongLayout = existing.layout !== '2x4';
-          if (wrongLayout) {
-            existing.layout = '2x4';
+
+          if (shouldReset) {
+            console.log(`[Workspaces] Restoring built-in workspace "${defWs.name}" to factory configuration...`);
+            this.allWorkspaces[idx] = JSON.parse(JSON.stringify(defWs));
+            if (defWs.id === 'top-16-crypto') {
+              this.recoveredTop16 = true;
+            }
             needsSave = true;
           }
-          if (nonBtc || missingGaussian) shouldReset = true;
-        } else if (defWs.id === 'btc-macro-longest') {
-          const nonGate = existing.charts?.some((c) => c.symbol !== 'BTC_USDT' || c.exchange !== 'gateio');
-          if (nonGate || existing.layout !== '2x4') shouldReset = true;
-        } else if (defWs.id === 'btc-bitstamp-macro') {
-          const nonBitstamp = existing.charts?.some((c) => c.symbol !== 'BTCUSD' || c.exchange !== 'bitstamp');
-          if (nonBitstamp || existing.layout !== '2x4') shouldReset = true;
-        } else if (defWs.id === 'btc-16-tf' || defWs.id === 'btc-swing-confluence') {
-          // All charts should be BTCUSDT and have Gaussian Channel enabled
-          const nonBtc = existing.charts?.some((c) => c.symbol !== 'BTCUSDT');
-          const missingGaussian = existing.charts?.some((c) => !c.indicators?.some((ind) => ind.id === 'gaussian' && ind.enabled));
-          if (nonBtc || missingGaussian) shouldReset = true;
-        } else if (defWs.id === 'scalper-2x2') {
-          if (!existing.charts || existing.charts.length < 4) shouldReset = true;
-        }
-
-        if (shouldReset) {
-          console.log(`[Workspaces] Restoring built-in workspace "${defWs.name}" to factory configuration...`);
-          this.allWorkspaces[idx] = JSON.parse(JSON.stringify(defWs));
-          if (defWs.id === 'top-16-crypto') {
-            this.recoveredTop16 = true;
-          }
-          needsSave = true;
         }
       }
     });
+
+    localStorage.setItem('16x16_preset_schema_v', '32');
 
     // Also migrate any custom or other workspaces that still reference old coins
     this.allWorkspaces.forEach((ws) => {
@@ -172,20 +163,6 @@ class AppController {
         });
       }
     });
-
-    // Automatic Recovery: Restore "BTC ALL Timeframes" if it was corrupted with small timeframes
-    const btcAllWs = this.allWorkspaces.find((w) => w.id === 'ws_1790614781437' || (w.name && w.name.trim().toLowerCase() === 'btc all timeframes'));
-    if (btcAllWs && btcAllWs.charts && btcAllWs.charts.length > 0) {
-      if (btcAllWs.charts[0].interval === '5m') {
-        console.log('[Workspaces] Restoring original High Timeframes for "BTC ALL Timeframes"...');
-        const highTfs = ['1d', '3d', '5d', '1w', '2w', '1M', '3M', '6M', '6h', '8h', '12h', '1d', '3d', '1w', '1M', '3M'];
-        btcAllWs.charts.forEach((c, idx) => {
-          c.interval = highTfs[idx] || '1d';
-        });
-        this.recoveredBtcAll = true;
-        needsSave = true;
-      }
-    }
 
     if (needsSave) {
       for (const ws of this.allWorkspaces) {
@@ -744,7 +721,8 @@ class AppController {
       effectiveTheme = isOsDark ? 'dark' : 'light';
     }
 
-    document.body.className = `theme-${effectiveTheme}`;
+    document.body.classList.remove('theme-dark', 'theme-light', 'theme-oled', 'theme-navy', 'theme-amber');
+    document.body.classList.add(`theme-${effectiveTheme}`);
     window.chartManager.setTheme(effectiveTheme);
     const sel = document.getElementById('select-theme');
     if (sel) sel.value = theme;
@@ -826,6 +804,7 @@ class AppController {
 
   setupHotkeys() {
     window.addEventListener('keydown', (e) => {
+      if (!e.key) return;
       const isInput = ['input', 'textarea', 'select'].includes(document.activeElement?.tagName?.toLowerCase());
 
       // Alt + T (or Option + T on Mac): Quick Cycle Theme
@@ -1319,11 +1298,14 @@ class AppController {
     const container = document.getElementById('toast-container');
     if (!container) return;
 
+    const safeTitle = this.escapeHtml ? this.escapeHtml(title) : title;
+    const safeBody = this.escapeHtml ? this.escapeHtml(body) : body;
+
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;
     toast.innerHTML = `
-      <div class="toast-title">${title}</div>
-      <div class="toast-body">${body}</div>
+      <div class="toast-title">${safeTitle}</div>
+      <div class="toast-body">${safeBody}</div>
     `;
 
     container.appendChild(toast);
@@ -1372,7 +1354,10 @@ class AppController {
         marketType: w.config.marketType,
         interval: w.config.interval,
         chartType: w.config.chartType,
-        indicators: JSON.parse(JSON.stringify(w.config.indicators || []))
+        linkGroup: w.config.linkGroup || 'none',
+        indicators: JSON.parse(JSON.stringify(w.config.indicators || [])),
+        subPaneHeights: JSON.parse(JSON.stringify(w.config.subPaneHeights || {})),
+        subPaneZooms: JSON.parse(JSON.stringify(w.config.subPaneZooms || {}))
       };
       if (window.chartManager.activeGlobalInterval && window.chartManager.savedMtfIntervals && window.chartManager.savedMtfIntervals.has(id)) {
         copy.interval = window.chartManager.savedMtfIntervals.get(id);
@@ -1547,7 +1532,10 @@ class AppController {
         marketType: w.config.marketType,
         interval: w.config.interval,
         chartType: w.config.chartType,
-        indicators: JSON.parse(JSON.stringify(w.config.indicators || []))
+        linkGroup: w.config.linkGroup || 'none',
+        indicators: JSON.parse(JSON.stringify(w.config.indicators || [])),
+        subPaneHeights: JSON.parse(JSON.stringify(w.config.subPaneHeights || {})),
+        subPaneZooms: JSON.parse(JSON.stringify(w.config.subPaneZooms || {}))
       };
       if (window.chartManager.activeGlobalInterval && window.chartManager.savedMtfIntervals && window.chartManager.savedMtfIntervals.has(chartId)) {
         copy.interval = window.chartManager.savedMtfIntervals.get(chartId);
@@ -1637,6 +1625,20 @@ class AppController {
     this.showToast('Backup', 'სივრცეების სარეზერვო ფაილი ჩამოიტვირთა!', 'success');
   }
 
+  validateWorkspaceSchema(ws) {
+    if (!ws || typeof ws !== 'object') return false;
+    if (typeof ws.id !== 'string' || !/^[\w-]+$/.test(ws.id)) return false;
+    if (typeof ws.name !== 'string' || ws.name.length > 100) return false;
+    if (!Array.isArray(ws.charts) || ws.charts.length > 16) return false;
+    const allowedExchanges = ['binance', 'bybit', 'gateio', 'bitstamp', 'dex'];
+    for (const c of ws.charts) {
+      if (!c || typeof c !== 'object') return false;
+      if (typeof c.symbol !== 'string' || !/^[A-Za-z0-9_./-]{1,25}$/.test(c.symbol)) return false;
+      if (c.exchange && !allowedExchanges.includes(c.exchange)) return false;
+    }
+    return true;
+  }
+
   async handleWorkspaceFileImport(event) {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
@@ -1651,8 +1653,12 @@ class AppController {
         return;
       }
 
+      let validCount = 0;
       for (const ws of importedWorkspaces) {
-        if (!ws.id || !ws.name) continue;
+        if (!this.validateWorkspaceSchema(ws)) {
+          console.warn('[Import] Skipping invalid workspace:', ws?.id);
+          continue;
+        }
         await window.storageManager.set('workspaces', ws.id, ws);
         const idx = this.allWorkspaces.findIndex((w) => w.id === ws.id);
         if (idx >= 0) {
@@ -1660,7 +1666,16 @@ class AppController {
         } else {
           this.allWorkspaces.push(ws);
         }
+        validCount++;
       }
+
+      if (validCount === 0) {
+        alert('არასწორი JSON ფაილი: ვალიდური სამუშაო სივრცეები ვერ მოიძებნა.');
+        return;
+      }
+
+      // Clear old active session so newly imported workspace data isn't overwritten
+      localStorage.removeItem('16x16_active_session');
 
       if (parsed.theme) {
         this.applyTheme(parsed.theme, true);
@@ -1671,7 +1686,7 @@ class AppController {
 
       this.renderWorkspaceSelect();
       this.renderWorkspaceManagerList();
-      this.showToast('იმპორტი', `${importedWorkspaces.length} სივრცე წარმატებით შემოვიდა!`, 'success');
+      this.showToast('იმპორტი', `${validCount} სივრცე წარმატებით შემოვიდა!`, 'success');
     } catch (err) {
       console.error('[Import] Failed to parse file:', err);
       alert('ფაილის წაკითხვის შეცდომა: დარწმუნდით, რომ ფაილი ვალიდური JSON-ია.');
@@ -1701,7 +1716,7 @@ class AppController {
   }
 
   importConfigJSON(event) {
-    const file = event.target.files[0];
+    const file = event.target.files && event.target.files[0];
     if (!file) return;
 
     const reader = new FileReader();
@@ -1709,11 +1724,19 @@ class AppController {
       try {
         const parsed = JSON.parse(e.target.result);
         if (parsed.workspaces && Array.isArray(parsed.workspaces)) {
+          let count = 0;
           for (const ws of parsed.workspaces) {
+            if (!this.validateWorkspaceSchema(ws)) continue;
             await window.storageManager.set('workspaces', ws.id, ws);
+            count++;
           }
-          this.showToast('იმპორტი', 'კონფიგურაცია წარმატებით ჩაიტვირთა!', 'success');
-          setTimeout(() => location.reload(), 800);
+          if (count > 0) {
+            localStorage.removeItem('16x16_active_session');
+            this.showToast('იმპორტი', `${count} კონფიგურაცია წარმატებით ჩაიტვირთა!`, 'success');
+            setTimeout(() => location.reload(), 800);
+          } else {
+            alert('ფაილი არ შეიცავს ვალიდურ სამუშაო სივრცეებს!');
+          }
         }
       } catch (err) {
         alert('არასწორი JSON ფაილი!');
@@ -1768,6 +1791,11 @@ class AppController {
           for (const key of keys) {
             await caches.delete(key);
           }
+        }
+        if ('indexedDB' in window) {
+          try {
+            indexedDB.deleteDatabase('MultiChart16x16DB');
+          } catch (err) {}
         }
         localStorage.clear();
         sessionStorage.clear();
@@ -1855,10 +1883,10 @@ class AppController {
       btnRadar.className = 'radar-pill-btn';
       if (report.consensus === 'full_bullish') {
         btnRadar.classList.add('full-bullish');
-        summaryText.textContent = `⚡ ${report.indicator}: ${report.bullishCount}/${report.total} BULL (100%) 🔥`;
+        summaryText.textContent = `⚡ ${report.indicator}: ${report.bullishCount}/${report.total} BULL (${report.bullishPct}%) 🔥`;
       } else if (report.consensus === 'full_bearish') {
         btnRadar.classList.add('full-bearish');
-        summaryText.textContent = `⚡ ${report.indicator}: ${report.bearishCount}/${report.total} BEAR (100%) 🚨`;
+        summaryText.textContent = `⚡ ${report.indicator}: ${report.bearishCount}/${report.total} BEAR (${report.bearishPct}%) 🚨`;
       } else if (report.bullishCount > report.bearishCount) {
         btnRadar.classList.add('bullish');
         summaryText.textContent = `Radar: ${report.indicator} ${report.bullishCount}/${report.total} Bull (${report.bullishPct}%)`;
@@ -1917,11 +1945,15 @@ class AppController {
         const statusClass = isBull ? 'bullish' : (isBear ? 'bearish' : 'neutral');
         const statusIcon = isBull ? '🟢 Bullish' : (isBear ? '🔴 Bearish' : '⚪ Neutral');
 
+        const safeInterval = this.escapeHtml(row.interval);
+        const safeSymbol = this.escapeHtml(row.symbol);
+        const safeReason = this.escapeHtml(row.reason);
+
         tr.innerHTML = `
-          <td><strong>${row.interval}</strong></td>
-          <td>${row.symbol}</td>
+          <td><strong>${safeInterval}</strong></td>
+          <td>${safeSymbol}</td>
           <td><span class="badge-status ${statusClass}">${statusIcon}</span></td>
-          <td style="color: var(--text-secondary); font-family: var(--font-mono); font-size: 11px;">${row.reason}</td>
+          <td style="color: var(--text-secondary); font-family: var(--font-mono); font-size: 11px;">${safeReason}</td>
         `;
         tableBody.appendChild(tr);
       });

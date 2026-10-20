@@ -568,6 +568,7 @@ html, body {
   align-items: center;
   justify-content: space-between;
   height: var(--chart-header-height);
+  flex-shrink: 0;
   background-color: var(--bg-secondary);
   border-bottom: 1px solid var(--border-color);
   padding: 0 6px;
@@ -667,6 +668,7 @@ html, body {
 /* Canvas Container */
 .chart-canvas-container {
   flex: 1;
+  min-height: 0;
   width: 100%;
   height: calc(100% - var(--chart-header-height));
   position: relative;
@@ -1690,5 +1692,144 @@ body.theme-light .btn-ws-action.btn-ws-load:hover {
     max-width: 85px;
   }
 }
+
+/* ================= Indicator Sub-Pane Splitters & Separate Scales ================= */
+.ind-subpane-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 6;
+  overflow: hidden;
+}
+
+.ind-pane-splitter {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 10px;
+  margin-top: -5px;
+  cursor: ns-resize;
+  pointer-events: auto;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  user-select: none;
+}
+
+.ind-pane-splitter::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background-color: var(--border-color);
+  transition: background-color 0.15s ease, height 0.15s ease;
+}
+
+.ind-pane-splitter:hover::before,
+.ind-pane-splitter.dragging::before {
+  background-color: var(--accent-cyan);
+  height: 2px;
+}
+
+.ind-splitter-pill {
+  position: relative;
+  z-index: 2;
+  width: 28px;
+  height: 4px;
+  border-radius: 2px;
+  background-color: rgba(139, 148, 158, 0.35);
+  transition: all 0.15s ease;
+}
+
+.ind-pane-splitter:hover .ind-splitter-pill,
+.ind-pane-splitter.dragging .ind-splitter-pill {
+  background-color: var(--accent-cyan);
+  width: 38px;
+  height: 5px;
+  box-shadow: 0 0 8px rgba(0, 229, 255, 0.6);
+}
+
+.ind-pane-tag {
+  position: absolute;
+  left: 6px;
+  top: 7px;
+  font-size: 9px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  background: rgba(11, 14, 20, 0.78);
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 7;
+  user-select: none;
+}
+
+body.theme-light .ind-pane-tag {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(0, 0, 0, 0.12);
+}
+
+.ind-scale-zone {
+  position: absolute;
+  right: 0;
+  background-color: var(--bg-primary);
+  border-left: 1px solid var(--border-color);
+  border-top: 1px solid var(--border-color);
+  cursor: ns-resize;
+  pointer-events: auto;
+  z-index: 7;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+  transition: background-color 0.15s ease;
+}
+
+.ind-scale-zone:hover,
+.ind-scale-zone.dragging {
+  background-color: var(--bg-secondary);
+  border-left-color: var(--accent-cyan);
+}
+
+.ind-scale-tick {
+  position: absolute;
+  right: 4px;
+  transform: translateY(-50%);
+  font-size: 9.5px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  line-height: 1;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.ind-scale-live {
+  position: absolute;
+  right: 2px;
+  left: 2px;
+  transform: translateY(-50%);
+  font-size: 9.5px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  text-align: center;
+  padding: 1px 3px;
+  border-radius: 3px;
+  color: #fff;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  z-index: 2;
+}
+
 
 

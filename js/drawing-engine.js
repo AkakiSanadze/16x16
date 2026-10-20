@@ -558,7 +558,6 @@ class DrawingEngine {
 
   finishCurrentDrawing(wrapper) {
     if (!this.currentDrawing) return;
-    this.pushHistory();
     const newId = this.currentDrawing.id;
 
     // Default channel offset price if not set
@@ -825,6 +824,7 @@ class DrawingEngine {
     this.drawStartPoint = { x: coord.x, y: coord.y, time: validTime, price: coord.price };
     this.isPendingSecondClick = false;
 
+    this.pushHistory();
     list.push(this.currentDrawing);
     this.selectedDrawingId = newId;
     this.renderAllCharts();
@@ -1430,6 +1430,7 @@ class DrawingEngine {
 
     for (const d of list) {
       if (d.id !== this.selectedDrawingId) continue;
+      if (!this.syncMTF && d.interval && d.interval !== wrapper.config.interval) continue;
 
       if (d.type === 'horizontal') {
         const y = this.priceToY(wrapper, d.points[0].price);
@@ -1492,6 +1493,7 @@ class DrawingEngine {
 
     for (let i = list.length - 1; i >= 0; i--) {
       const d = list[i];
+      if (!this.syncMTF && d.interval && d.interval !== wrapper.config.interval) continue;
 
       if (d.type === 'horizontal') {
         const y = this.priceToY(wrapper, d.points[0].price);
@@ -1659,6 +1661,7 @@ class DrawingEngine {
 
   initGlobalListeners() {
     window.addEventListener('keydown', (e) => {
+      if (!e.key) return;
       const isInput = ['input', 'textarea', 'select'].includes(document.activeElement?.tagName?.toLowerCase());
       if (isInput) return;
 
@@ -1742,6 +1745,64 @@ class DrawingEngine {
     }, { passive: false });
   }
 
+  /**
+   * Create price alert directly on selected horizontal line or trendline
+   */
+  createAlertFromSelected() {
+    if (!this.selectedDrawingId) return;
+    const d = this.findDrawingById(this.selectedDrawingId);
+    if (!d || !d.points || d.points.length === 0) return;
+    if (d.type !== 'horizontal' && d.type !== 'trendline') return;
+
+    let targetWrapper = null;
+    if (window.chartManager) {
+      targetWrapper = Array.from(window.chartManager.charts.values()).find(
+        (w) => w.config.symbol.toUpperCase().replace('/', '') === d.symbol
+      );
+      if (!targetWrapper) {
+        targetWrapper = window.chartManager.charts.get(window.chartManager.activeChartId);
+      }
+    }
+
+    const last = targetWrapper?.candles?.[targetWrapper.candles.length - 1];
+    const currentPrice = last ? last.close : d.points[0].price;
+
+    let targetPrice = d.points[0].price;
+    if (d.type === 'trendline' && d.points.length >= 2) {
+      const p1 = d.points[0];
+      const p2 = d.points[1];
+      const curTime = last ? last.time : p2.time;
+      if (p2.time !== p1.time) {
+        const slope = (p2.price - p1.price) / (p2.time - p1.time);
+        targetPrice = p1.price + slope * (curTime - p1.time);
+      } else {
+        targetPrice = p2.price;
+      }
+    }
+
+    if (isNaN(targetPrice) || targetPrice <= 0) {
+      targetPrice = d.points[0].price;
+    }
+
+    if (!window.alertsManager) {
+      alert('ალერტების სისტემა არ არის ხელმისაწვდომი');
+      return;
+    }
+
+    const chartId = targetWrapper ? targetWrapper.id : 0;
+    const sym = d.symbol || targetWrapper?.config?.symbol || 'BTCUSDT';
+    const alert = window.alertsManager.addAlert(chartId, sym, targetPrice, currentPrice);
+
+    if (window.chartManager && targetWrapper) {
+      window.chartManager.renderChartAlerts(targetWrapper);
+    }
+
+    if (window.showToast) {
+      const formattedPrice = alert.price >= 100 ? alert.price.toFixed(2) : alert.price.toFixed(4);
+      window.showToast('🔔 ალერტი ხაზზე გააქტიურდა', `${sym} ფასზე: $${formattedPrice} (${d.type === 'trendline' ? 'ტრენდლაინი' : 'ჰორიზონტალური'})`, 'alert');
+    }
+  }
+
   ensureFloatingToolbar() {
     if (this.floatingToolbarEl) return this.floatingToolbarEl;
     const el = document.createElement('div');
@@ -1763,6 +1824,10 @@ class DrawingEngine {
       <button class="dft-btn dft-duplicate-btn" id="dft-duplicate-btn" title="დუბლირება (Cmd+D / Ctrl+D)">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="13" height="13" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
       </button>
+      <button class="dft-btn dft-alert-btn" id="dft-alert-btn" title="ალერტის დაყენება ამ ხაზზე (🔔 Alert on Line)" style="display: none;">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        <span style="font-weight:600;font-size:11px;margin-left:4px;">ალერტი</span>
+      </button>
       <div class="dft-divider"></div>
       <button class="dft-btn dft-delete-btn" id="dft-delete-btn" title="ნახაზის წაშლა (Delete / Backspace)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
@@ -1783,6 +1848,11 @@ class DrawingEngine {
     el.querySelector('#dft-duplicate-btn').addEventListener('click', (e) => {
       e.stopPropagation();
       this.duplicateSelected();
+    });
+
+    el.querySelector('#dft-alert-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.createAlertFromSelected();
     });
 
     el.querySelector('#dft-close-btn').addEventListener('click', (e) => {
@@ -1838,6 +1908,12 @@ class DrawingEngine {
     const widthText = el.querySelector('#dft-width-text');
     if (widthText) widthText.textContent = `${d.lineWidth || 2}px`;
 
+    const alertBtn = el.querySelector('#dft-alert-btn');
+    if (alertBtn) {
+      const isLine = d.type === 'horizontal' || d.type === 'trendline';
+      alertBtn.style.display = isLine ? 'inline-flex' : 'none';
+    }
+
     let targetWrapper = wrapper;
     if (!targetWrapper || !targetWrapper.chart) {
       if (window.chartManager) {
@@ -1887,6 +1963,14 @@ class DrawingEngine {
   showContextMenu(wrapper, drawing, clientX, clientY) {
     this.hideContextMenu();
 
+    const isLine = drawing.type === 'horizontal' || drawing.type === 'trendline';
+    const alertHtml = isLine ? `
+      <div class="drawing-context-menu-item" id="dc-alert" style="color: #ff9800;">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        <span>ალერტი ხაზზე (🔔 Alert)</span>
+      </div>
+    ` : '';
+
     const menu = document.createElement('div');
     menu.className = 'drawing-context-menu';
     menu.innerHTML = `
@@ -1894,6 +1978,7 @@ class DrawingEngine {
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="13" height="13" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
         <span>დუბლირება (Duplicate)</span>
       </div>
+      ${alertHtml}
       <div class="drawing-context-menu-item" id="dc-color">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m4.93 4.93 4.24 4.24"/><path d="m14.83 9.17 4.24-4.24"/><path d="m14.83 14.83 4.24 4.24"/><path d="m9.17 14.83-4.24 4.24"/></svg>
         <span>ფერის შეცვლა</span>
@@ -1912,7 +1997,7 @@ class DrawingEngine {
     this.contextMenuEl = menu;
 
     const menuWidth = 190;
-    const menuHeight = 140;
+    const menuHeight = isLine ? 175 : 140;
     let x = clientX;
     let y = clientY;
     if (x + menuWidth > window.innerWidth) x = window.innerWidth - menuWidth - 10;
@@ -1927,6 +2012,16 @@ class DrawingEngine {
       this.duplicateSelected();
       this.hideContextMenu();
     });
+
+    const dcAlert = menu.querySelector('#dc-alert');
+    if (dcAlert) {
+      dcAlert.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.selectedDrawingId = drawing.id;
+        this.createAlertFromSelected();
+        this.hideContextMenu();
+      });
+    }
 
     menu.querySelector('#dc-color').addEventListener('click', (e) => {
       e.stopPropagation();

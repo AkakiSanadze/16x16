@@ -313,7 +313,8 @@ const PineRuntime = {
 
   _ref(series, offset = 1) {
     if (!Array.isArray(series)) return series;
-    const off = Math.max(0, parseInt(offset) || 1);
+    const parsed = parseInt(offset, 10);
+    const off = Math.max(0, Number.isNaN(parsed) ? 1 : parsed);
     const res = new Array(series.length).fill(NaN);
     for (let i = off; i < series.length; i++) {
       res[i] = series[i - off];
@@ -511,6 +512,13 @@ class PineEngine {
       };
     \n`;
 
+    const declaredVars = new Set([
+      'open', 'high', 'low', 'close', 'volume', 'time',
+      'hl2', 'hlc3', 'ohlc4', 'bar_index',
+      'plotsList', 'shapesList', 'hlinesList', 'math', 'array',
+      'color', 'shape', 'location', 'plot'
+    ]);
+
     const bodyLines = [];
     for (let l of joinedLines) {
       if (l.startsWith('indicator(') || l.startsWith('study(')) continue;
@@ -560,10 +568,14 @@ class PineEngine {
         return `${fnName}(${firstArg}, { ${opts.join(', ')} })`;
       });
 
-      // Replace logical operators
-      l = l.replace(/\band\b/g, '&&')
-           .replace(/\bor\b/g, '||')
-           .replace(/\bnot\b/g, '!');
+      // Replace logical operators outside quotes
+      l = l.replace(/"[^"]*"|'[^']*'|\b(and|or|not)\b/g, (match, op) => {
+        if (!op) return match;
+        if (op === 'and') return '&&';
+        if (op === 'or') return '||';
+        if (op === 'not') return '!';
+        return match;
+      });
 
       // Replace Pine input calls
       l = l.replace(/input\.int\s*\(/g, 'input_int(')
@@ -595,10 +607,18 @@ class PineEngine {
       l = l.replace(/(?<!\.)\b(sma|ema|rsi|macd|crossover|crossunder|highest|lowest|change|cci|stoch|mfi)\s*\(/g, 'PineRuntime.$1(');
 
       // Handle reassignments `:=` to `=`
+      const isReassignment = l.includes(':=');
       l = l.replace(/:\=/g, '=');
 
       // If line is assignment like `varName = ...` or `[a, b] = ...`, declare with `let ` if not already declared
-      if ((/^[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*/.test(l) || /^\[[^\]]+\]\s*=\s*/.test(l)) && !l.startsWith('var ') && !l.startsWith('let ') && !l.startsWith('const ')) {
+      const assignIdentMatch = l.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*/);
+      if (assignIdentMatch) {
+        const varName = assignIdentMatch[1];
+        if (!declaredVars.has(varName) && !isReassignment && !l.startsWith('var ') && !l.startsWith('let ') && !l.startsWith('const ')) {
+          l = 'let ' + l;
+          declaredVars.add(varName);
+        }
+      } else if (/^\[[^\]]+\]\s*=\s*/.test(l) && !l.startsWith('var ') && !l.startsWith('let ') && !l.startsWith('const ')) {
         l = 'let ' + l;
       }
 
@@ -625,13 +645,22 @@ class PineEngine {
       };
     `;
 
+    // Security sandbox check: reject code attempting to reach browser globals
+    const dangerousGlobals = /\b(window|document|localStorage|sessionStorage|indexedDB|fetch|XMLHttpRequest|WebSocket|eval|Function|importScripts|globalThis)\b/;
+    if (dangerousGlobals.test(jsCode)) {
+      return {
+        success: false,
+        error: 'SecurityError: Script contains prohibited access to browser environment.'
+      };
+    }
+
     try {
       const runner = new Function('candles', 'PineRuntime', jsCode);
       return {
         success: true,
         title,
         overlay,
-        run: (candles) => runner(candles, PineRuntime)
+        run: (candles) => runner(candles.map((c) => ({ ...c })), PineRuntime)
       };
     } catch (err) {
       console.error('[PineEngine] Compilation error:', err);

@@ -4,7 +4,7 @@
    =================================================================== */
 
 :root {
-  --mobile-bar-height: 82px;
+  --mobile-bar-height: 98px;
   --mobile-nav-height: 46px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -36,6 +36,7 @@
   /* ---------------- 1. Top Navbar Optimization ---------------- */
   .top-navbar {
     height: var(--mobile-nav-height);
+    flex-shrink: 0;
     padding: 0 8px;
     gap: 6px;
     justify-content: space-between;
@@ -155,8 +156,9 @@
 
   /* ---------------- 2. Main Workspace & Grid ---------------- */
   .main-wrapper {
-    height: calc(100vh - var(--mobile-nav-height) - var(--mobile-bar-height));
-    height: calc(100dvh - var(--mobile-nav-height) - var(--mobile-bar-height));
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    height: auto !important;
     width: 100vw;
   }
 
@@ -285,17 +287,76 @@
   .mobile-bottom-bar {
     display: flex;
     flex-direction: column;
-    position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: var(--mobile-bar-height);
+    position: relative;
+    flex: 0 0 auto;
+    width: 100%;
+    height: calc(var(--mobile-bar-height) + var(--safe-bottom));
     background-color: var(--bg-secondary);
     border-top: 1px solid var(--border-color);
     z-index: 1200;
     padding-bottom: var(--safe-bottom);
     box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.4);
     user-select: none;
+    transition: height 0.18s ease;
+  }
+
+  .mob-btn-collapse-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    width: 100%;
+    height: 16px;
+    background: rgba(255, 255, 255, 0.03);
+    border: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    color: var(--text-secondary);
+    font-size: 9.5px;
+    font-weight: 700;
+    cursor: pointer;
+    padding: 0;
+    flex-shrink: 0;
+  }
+
+  .mob-collapse-grip {
+    width: 28px;
+    height: 3px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.25);
+  }
+
+  .mob-collapse-text {
+    display: none;
+  }
+
+  .mobile-bottom-bar.collapsed {
+    height: calc(22px + var(--safe-bottom)) !important;
+  }
+
+  .mobile-bottom-bar.collapsed .mob-btn-collapse-bar {
+    height: 22px;
+    border-bottom: none;
+    color: var(--accent-cyan);
+  }
+
+  .mobile-bottom-bar.collapsed .mob-collapse-text {
+    display: inline;
+  }
+
+  .mobile-bottom-bar.collapsed .mob-bar-row-charts,
+  .mobile-bottom-bar.collapsed .mob-bar-row-actions {
+    display: none !important;
+  }
+
+  /* Touch-friendly splitter & scale zone on mobile */
+  .ind-pane-splitter {
+    height: 20px;
+    margin-top: -10px;
+  }
+
+  .ind-splitter-pill {
+    width: 36px;
+    height: 5px;
   }
 
   /* Row 1: Charts Tracker & Switcher */
@@ -569,7 +630,7 @@
    =================================================================== */
 @media (max-width: 950px) and (orientation: landscape) and (max-height: 520px) {
   :root {
-    --mobile-bar-height: 40px;
+    --mobile-bar-height: 54px;
     --mobile-nav-height: 38px;
   }
 
@@ -578,12 +639,12 @@
   }
 
   .mobile-bottom-bar {
-    height: var(--mobile-bar-height);
+    height: calc(var(--mobile-bar-height) + var(--safe-bottom));
   }
 
   /* In landscape, merge bottom bar into a single row */
   .mob-bar-row-charts {
-    height: var(--mobile-bar-height);
+    height: calc(var(--mobile-bar-height) - 16px);
     border-bottom: none;
   }
 
@@ -592,7 +653,8 @@
   }
 
   .main-wrapper {
-    height: calc(100vh - var(--mobile-nav-height) - var(--mobile-bar-height));
-    height: calc(100dvh - var(--mobile-nav-height) - var(--mobile-bar-height));
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    height: auto !important;
   }
 }

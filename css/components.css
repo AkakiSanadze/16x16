@@ -849,3 +849,94 @@
 .btn-clear-chart-drawings:hover {
   color: #ff5252 !important;
 }
+
+/* ==========================================================================
+   Color Link Groups & Drawing Alerts Styling
+   ========================================================================== */
+
+/* Color Link Group Indicator Button */
+.btn-link-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin-right: 4px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  vertical-align: middle;
+  outline: none;
+  flex-shrink: 0;
+}
+
+.btn-link-group:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.2);
+  transform: scale(1.15);
+}
+
+.btn-link-group .link-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  transition: all 0.2s ease;
+}
+
+/* None Group */
+.btn-link-group.group-none .link-dot {
+  background: transparent;
+  border: 1.5px solid var(--text-muted, #6b7280);
+  opacity: 0.6;
+}
+.btn-link-group.group-none:hover .link-dot {
+  opacity: 1;
+  border-color: #9ca3af;
+}
+
+/* Red Group */
+.btn-link-group.group-red .link-dot {
+  background: #f23645;
+  box-shadow: 0 0 6px rgba(242, 54, 69, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+}
+
+/* Blue Group */
+.btn-link-group.group-blue .link-dot {
+  background: #2962ff;
+  box-shadow: 0 0 6px rgba(41, 98, 255, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+}
+
+/* Green Group */
+.btn-link-group.group-green .link-dot {
+  background: #089981;
+  box-shadow: 0 0 6px rgba(8, 153, 129, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+}
+
+/* Floating Toolbar Alert on Line Button */
+.dft-btn.dft-alert-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(255, 152, 0, 0.15);
+  color: #ff9800;
+  border: 1px solid rgba(255, 152, 0, 0.35);
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.dft-btn.dft-alert-btn:hover {
+  background: rgba(255, 152, 0, 0.28);
+  border-color: #ff9800;
+  color: #ffb74d;
+}
+

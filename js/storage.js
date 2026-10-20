@@ -57,7 +57,13 @@ class StorageManager {
           const tx = this.db.transaction(storeName, 'readonly');
           const store = tx.objectStore(storeName);
           const req = store.get(key);
-          req.onsuccess = () => resolve(req.result ? req.result.value || req.result : null);
+          req.onsuccess = () => {
+            if (!req.result) return resolve(null);
+            if (typeof req.result === 'object' && 'value' in req.result) {
+              return resolve(req.result.value);
+            }
+            return resolve(req.result);
+          };
           req.onerror = () => resolve(this.getFromLocal(storeName, key));
         } catch {
           resolve(this.getFromLocal(storeName, key));

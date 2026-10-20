@@ -147,6 +147,26 @@ class MobileManager {
         if (window.app) window.app.toggleZenMode();
       });
     }
+
+    // Mobile bottom bar collapse / expand button
+    const btnCollapseBar = document.getElementById('mob-btn-collapse-bar');
+    const bottomBar = document.getElementById('mobile-bottom-bar');
+    const collapseIcon = document.getElementById('mob-collapse-icon');
+    if (btnCollapseBar && bottomBar) {
+      const savedCollapsed = localStorage.getItem('16x16_mob_bar_collapsed') === '1';
+      if (savedCollapsed) {
+        bottomBar.classList.add('collapsed');
+        if (collapseIcon) collapseIcon.textContent = '▴';
+      }
+      btnCollapseBar.addEventListener('click', () => {
+        const isCollapsed = bottomBar.classList.toggle('collapsed');
+        if (collapseIcon) collapseIcon.textContent = isCollapsed ? '▴' : '▾';
+        localStorage.setItem('16x16_mob_bar_collapsed', isCollapsed ? '1' : '0');
+        if (window.chartManager) {
+          window.chartManager.reflowAllCharts();
+        }
+      });
+    }
   }
 
   goToChart(index) {
@@ -285,12 +305,33 @@ class MobileManager {
       // Don't swipe if in active drawing tool mode or dragging a drawing handle
       if (window.drawingEngine && (window.drawingEngine.activeTool !== 'cursor' || window.drawingEngine.dragHandle)) return;
 
+      // Ignore swipe if touching splitter, indicator scale zone, or indicator tag
+      if (e.target && e.target.closest('.ind-pane-splitter, .ind-scale-zone, .ind-pane-tag')) {
+        this.ignoreSwipe = true;
+        return;
+      }
+
+      // Ignore swipe if touching right price scale area
+      const cell = e.target && e.target.closest('.chart-canvas-container');
+      if (cell) {
+        const rect = cell.getBoundingClientRect();
+        if (e.touches[0].clientX >= rect.right - 64) {
+          this.ignoreSwipe = true;
+          return;
+        }
+      }
+
+      this.ignoreSwipe = false;
       this.touchStartX = e.touches[0].clientX;
       this.touchStartY = e.touches[0].clientY;
       this.touchStartTime = Date.now();
     }, { passive: true });
 
     grid.addEventListener('touchend', (e) => {
+      if (this.ignoreSwipe) {
+        this.ignoreSwipe = false;
+        return;
+      }
       if (this.currentMobileLayout !== '1x1') return;
       if (window.drawingEngine && (window.drawingEngine.activeTool !== 'cursor' || window.drawingEngine.dragHandle)) return;
       if (!e.changedTouches || e.changedTouches.length === 0) return;
