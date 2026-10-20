@@ -12,7 +12,7 @@ class MobileManager {
     this.touchStartX = 0;
     this.touchStartY = 0;
     this.touchStartTime = 0;
-    this.prevDesktopLayout = '4x4';
+    this.prevDesktopLayout = '2x4';
 
     this.init();
   }
@@ -246,7 +246,7 @@ class MobileManager {
   enableMobileMode() {
     if (!window.chartManager) return;
     if (window.chartManager.activeLayout !== '1x1' && window.chartManager.activeLayout !== '2x2') {
-      this.prevDesktopLayout = window.chartManager.activeLayout || '4x4';
+      this.prevDesktopLayout = window.chartManager.activeLayout || '2x4';
     }
     this.currentMobileLayout = '1x1';
     window.chartManager.setLayout('1x1');
@@ -259,7 +259,7 @@ class MobileManager {
   disableMobileMode() {
     if (!window.chartManager) return;
     window.chartManager.soloChartId = null;
-    window.chartManager.setLayout(this.prevDesktopLayout || '4x4');
+    window.chartManager.setLayout(this.prevDesktopLayout || '2x4');
     window.chartManager.reflowAllCharts();
   }
 

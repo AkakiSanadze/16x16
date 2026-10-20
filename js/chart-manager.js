@@ -6,7 +6,7 @@
 class ChartManager {
   constructor() {
     this.charts = new Map(); // id -> chart instance wrapper
-    this.activeLayout = '4x4'; // '1x1', '2x2', '3x3', '4x4', '2x4', '4x2'
+    this.activeLayout = '2x4'; // '1x1', '2x2', '3x3', '4x4', '2x4', '4x2'
     this.screenMode = 'all'; // 'all' (0-15), 'screen1' (0-7), 'screen2' (8-15)
     this.soloChartId = null; // id of maximized chart if in solo mode
     this.crosshairSync = true;
@@ -164,7 +164,7 @@ class ChartManager {
    * Initialize layout with given chart configurations
    */
   async initLayout(workspaceConfig) {
-    this.activeLayout = workspaceConfig.layout || '4x4';
+    this.activeLayout = workspaceConfig.layout || '2x4';
     this.crosshairSync = workspaceConfig.crosshairSync ?? true;
 
     // Clear previous charts and global timeframe states

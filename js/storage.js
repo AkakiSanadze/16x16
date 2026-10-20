@@ -241,7 +241,7 @@ class StorageManager {
         id: 'btc-big-tf',
         name: 'BTC Big timeframes',
         description: 'BTCUSDT მაკრო და სვინგ ტაიმფრეიმები (1D, 3D, 5D, 1W, 2W, 1M, 3M, 6M...) - Gaussian, MACD & RSI',
-        layout: '4x4',
+        layout: '2x4',
         crosshairSync: true,
         charts: btcBigCharts
       },

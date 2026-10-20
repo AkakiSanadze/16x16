@@ -122,7 +122,17 @@ class AppController {
           if (distinct.size < 14 || hasOld || wrongIntervals) {
             shouldReset = true;
           }
-        } else if (defWs.id === 'btc-big-tf' || defWs.id === 'btc-16-tf' || defWs.id === 'btc-swing-confluence') {
+        } else if (defWs.id === 'btc-big-tf') {
+          // All charts should be BTCUSDT, Gaussian Channel enabled, and layout 2x4
+          const nonBtc = existing.charts?.some((c) => c.symbol !== 'BTCUSDT');
+          const missingGaussian = existing.charts?.some((c) => !c.indicators?.some((ind) => ind.id === 'gaussian' && ind.enabled));
+          const wrongLayout = existing.layout !== '2x4';
+          if (wrongLayout) {
+            existing.layout = '2x4';
+            needsSave = true;
+          }
+          if (nonBtc || missingGaussian) shouldReset = true;
+        } else if (defWs.id === 'btc-16-tf' || defWs.id === 'btc-swing-confluence') {
           // All charts should be BTCUSDT and have Gaussian Channel enabled
           const nonBtc = existing.charts?.some((c) => c.symbol !== 'BTCUSDT');
           const missingGaussian = existing.charts?.some((c) => !c.indicators?.some((ind) => ind.id === 'gaussian' && ind.enabled));
@@ -201,6 +211,12 @@ class AppController {
           localStorage.removeItem('16x16_active_session');
           startupConfig = this.currentWorkspace;
         } else if (session && session.activeWorkspaceId === this.currentWorkspace.id && Array.isArray(session.charts) && session.charts.length > 0) {
+          if (session.activeWorkspaceId === 'btc-big-tf' && session.layout === '4x4') {
+            session.layout = '2x4';
+            try {
+              localStorage.setItem('16x16_active_session', JSON.stringify(session));
+            } catch (e) {}
+          }
           startupConfig = session;
         }
       }
@@ -210,6 +226,11 @@ class AppController {
 
     this.renderWorkspaceSelect();
     await window.chartManager.initLayout(startupConfig);
+
+    // Synchronize grid layout navbar buttons with active layout
+    document.querySelectorAll('.btn-grid-layout').forEach((b) => {
+      b.classList.toggle('active', b.dataset.layout === window.chartManager.activeLayout);
+    });
 
     if (this.recoveredBtcAll) {
       setTimeout(() => {

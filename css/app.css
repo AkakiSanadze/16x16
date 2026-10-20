@@ -1649,7 +1649,6 @@ body.theme-light .btn-ws-action.btn-ws-load:hover {
   #radar-summary-text {
     max-width: 65px;
   }
-  .btn-grid-layout[data-layout="2x4"],
   .btn-grid-layout[data-layout="3x3"] {
     display: none;
   }
@@ -1684,7 +1683,7 @@ body.theme-light .btn-ws-action.btn-ws-load:hover {
   #btn-dual-screen {
     display: none;
   }
-  .btn-grid-layout:not([data-layout="1x1"]):not([data-layout="2x2"]):not([data-layout="4x4"]) {
+  .btn-grid-layout:not([data-layout="1x1"]):not([data-layout="2x2"]):not([data-layout="2x4"]):not([data-layout="4x4"]) {
     display: none;
   }
   #select-workspace {
