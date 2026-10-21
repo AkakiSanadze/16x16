@@ -268,6 +268,26 @@ class StorageManager {
       alerts: []
     }));
 
+    // 4. Stellar Lumens XLM Multi-Timeframe setup (1m -> 3M)
+    const xlm16Intervals = [
+      '1m', '3m', '5m', '15m',
+      '30m', '1h', '2h', '4h',
+      '6h', '8h', '12h', '1d',
+      '3d', '1w', '1M', '3M'
+    ];
+
+    const xlm16Charts = xlm16Intervals.map((interval, i) => ({
+      id: i,
+      symbol: 'XLMUSDT',
+      exchange: 'binance',
+      marketType: 'spot',
+      interval: interval,
+      chartType: 'candlestick',
+      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
+      drawings: [],
+      alerts: []
+    }));
+
     return [
       {
         id: 'btc-big-tf',
@@ -331,6 +351,14 @@ class StorageManager {
         layout: '4x4',
         crosshairSync: true,
         charts: top16Charts
+      },
+      {
+        id: 'xlm-16-tf',
+        name: 'Stellar XLM (16 ტაიმფრეიმი: 1m -> 3M)',
+        description: 'XLMUSDT 16 განსხვავებულ ტაიმფრეიმზე (1m-დან 3M-მდე) Binance-დან - Gaussian, MACD & RSI',
+        layout: '4x4',
+        crosshairSync: true,
+        charts: xlm16Charts
       },
       {
         id: 'scalper-2x2',

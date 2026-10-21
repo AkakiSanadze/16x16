@@ -133,6 +133,9 @@ class AppController {
             if (nonBtc || missingGaussian) shouldReset = true;
           } else if (defWs.id === 'scalper-2x2') {
             if (!existing.charts || existing.charts.length < 4) shouldReset = true;
+          } else if (defWs.id === 'xlm-16-tf') {
+            const nonXlm = existing.charts?.some((c) => c.symbol !== 'XLMUSDT');
+            if (nonXlm || !existing.charts || existing.charts.length < 16) shouldReset = true;
           }
 
           if (shouldReset) {
@@ -908,6 +911,14 @@ class AppController {
         const results = await window.dataFeedManager.searchSymbols(e.target.value);
         this.renderSearchResults(results);
       });
+      searchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          const firstItem = document.querySelector('#symbol-search-results .search-item');
+          if (firstItem) {
+            firstItem.click();
+          }
+        }
+      });
     }
 
     // Modal Close buttons
@@ -1170,6 +1181,8 @@ class AppController {
       { sym: 'XRPUSDT', price: '0.6120', chg: '+3.1%', ex: 'binance' },
       { sym: 'DOGEUSDT', price: '0.1280', chg: '+5.4%', ex: 'binance' },
       { sym: 'ADAUSDT', price: '0.4120', chg: '+1.2%', ex: 'binance' },
+      { sym: 'XLMUSDT', price: '0.1850', chg: '+5.5%', ex: 'binance' },
+      { sym: 'XLMUSDC', price: '0.1849', chg: '+5.5%', ex: 'binance' },
       { sym: 'PAXGUSDT', price: '4,165.80', chg: '+0.5%', ex: 'binance' },
       { sym: 'LINKUSDT', price: '12.80', chg: '+2.2%', ex: 'binance' },
       { sym: 'SUIUSDT', price: '1.740', chg: '+8.9%', ex: 'binance' },
@@ -1239,6 +1252,39 @@ class AppController {
       listEl.appendChild(row);
     });
 
+    // Automatically update Watchlist prices from Binance 24h ticker for spot-on accuracy
+    fetch('https://api.binance.com/api/v3/ticker/24hr')
+      .then((res) => res.json())
+      .then((tickers) => {
+        if (!Array.isArray(tickers)) return;
+        const tickerMap = new Map();
+        for (const t of tickers) {
+          tickerMap.set(t.symbol, t);
+        }
+        defaultWatchlist.forEach((item) => {
+          const t = tickerMap.get(item.sym);
+          if (t) {
+            const p = parseFloat(t.lastPrice);
+            const chg = parseFloat(t.priceChangePercent);
+            const priceEl = document.getElementById(`wl-price-${item.sym}`);
+            const row = priceEl?.closest('.watchlist-item');
+            const chgEl = row?.querySelector('.wl-change');
+            if (priceEl && !isNaN(p)) {
+              const formattedPrice = p >= 1
+                ? p.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+                : (p >= 0.01 ? p.toFixed(4) : p.toFixed(6));
+              priceEl.textContent = `$${formattedPrice}`;
+            }
+            if (chgEl && !isNaN(chg)) {
+              const isUp = chg >= 0;
+              chgEl.textContent = `${isUp ? '+' : ''}${chg.toFixed(2)}%`;
+              chgEl.className = `wl-change ${isUp ? 'up' : 'down'}`;
+            }
+          }
+        });
+      })
+      .catch((err) => console.warn('[Watchlist] Live 24hr ticker fetch error:', err));
+
     // Make charts drag-and-drop targets using event delegation
     const gridContainer = document.getElementById('charts-grid');
     if (gridContainer && !gridContainer._wlDropDelegated) {
@@ -1272,7 +1318,7 @@ class AppController {
 
     const formattedPrice = price >= 1
       ? price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })
-      : price.toFixed(6);
+      : (price >= 0.01 ? price.toFixed(4) : price.toFixed(6));
 
     const oldText = priceEl.textContent.replace('$', '').replace(/,/g, '');
     const oldPrice = parseFloat(oldText);

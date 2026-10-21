@@ -938,6 +938,7 @@ class DataFeedManager {
       'XRPUSDT': 0.612, 'XRP': 0.612,
       'DOGEUSDT': 0.128, 'DOGE': 0.128,
       'ADAUSDT': 0.412, 'ADA': 0.412,
+      'XLMUSDT': 0.185, 'XLMUSDC': 0.185, 'XLM': 0.185,
       'PAXGUSDT': 4165.8, 'PAXG': 4165.8,
       'LINKUSDT': 12.8, 'LINK': 12.8,
       'SUIUSDT': 1.74, 'SUI': 1.74,
@@ -1453,7 +1454,8 @@ class DataFeedManager {
    * Search available trading pairs for autocomplete
    */
   async searchSymbols(query) {
-    const q = query.trim().toUpperCase();
+    const rawQ = (query || '').trim().toUpperCase();
+    const q = rawQ.replace('/', '');
     const popularList = [
       { symbol: 'BTC_USDT', name: 'Bitcoin (Gate.io - 2011+ უძველესი მაკრო ისტორია)', exchange: 'Gate.io', market: 'Spot' },
       { symbol: 'BTCUSDT', name: 'Bitcoin', exchange: 'Binance', market: 'Spot' },
@@ -1464,6 +1466,8 @@ class DataFeedManager {
       { symbol: 'XRPUSDT', name: 'XRP', exchange: 'Binance', market: 'Spot' },
       { symbol: 'DOGEUSDT', name: 'Dogecoin', exchange: 'Binance', market: 'Spot' },
       { symbol: 'ADAUSDT', name: 'Cardano', exchange: 'Binance', market: 'Spot' },
+      { symbol: 'XLMUSDT', name: 'Stellar Lumens (USDT)', exchange: 'Binance', market: 'Spot' },
+      { symbol: 'XLMUSDC', name: 'Stellar Lumens (USDC)', exchange: 'Binance', market: 'Spot' },
       { symbol: 'PAXGUSDT', name: 'PAX Gold (პაქსოსის ოქრო)', exchange: 'Binance', market: 'Spot' },
       { symbol: 'LINKUSDT', name: 'Chainlink', exchange: 'Binance', market: 'Spot' },
       { symbol: 'SUIUSDT', name: 'Sui', exchange: 'Binance', market: 'Spot' },
@@ -1484,9 +1488,23 @@ class DataFeedManager {
 
     if (!q) return popularList;
 
-    return popularList.filter((item) =>
-      item.symbol.includes(q) || item.name.toUpperCase().includes(q)
+    const matched = popularList.filter((item) =>
+      item.symbol.includes(q) || item.name.toUpperCase().includes(rawQ) || item.name.toUpperCase().includes(q)
     );
+
+    if (q.length >= 2 && !matched.some((m) => m.symbol === q)) {
+      const targetSym = (q.endsWith('USDT') || q.endsWith('USDC') || q.endsWith('FDUSD') || q.endsWith('BTC'))
+        ? q
+        : `${q}USDT`;
+      matched.push({
+        symbol: targetSym,
+        name: `${targetSym} (Binance Spot)`,
+        exchange: 'Binance',
+        market: 'Spot'
+      });
+    }
+
+    return matched;
   }
 }
 
