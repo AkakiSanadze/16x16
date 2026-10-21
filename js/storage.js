@@ -288,6 +288,32 @@ class StorageManager {
       alerts: []
     }));
 
+    // 5. Zcash ZEC Multi-Timeframe setup (1m -> 3M)
+    const zec16Charts = btc16Intervals.map((interval, i) => ({
+      id: i,
+      symbol: 'ZECUSDT',
+      exchange: 'binance',
+      marketType: 'spot',
+      interval: interval,
+      chartType: 'candlestick',
+      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
+      drawings: [],
+      alerts: []
+    }));
+
+    // 6. Litecoin LTC Multi-Timeframe setup (1m -> 3M)
+    const ltc16Charts = btc16Intervals.map((interval, i) => ({
+      id: i,
+      symbol: 'LTCUSDT',
+      exchange: 'binance',
+      marketType: 'spot',
+      interval: interval,
+      chartType: 'candlestick',
+      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
+      drawings: [],
+      alerts: []
+    }));
+
     return [
       {
         id: 'btc-big-tf',
@@ -359,6 +385,22 @@ class StorageManager {
         layout: '4x4',
         crosshairSync: true,
         charts: xlm16Charts
+      },
+      {
+        id: 'zec-16-tf',
+        name: 'Zcash ZEC (16 ტაიმფრეიმი: 1m -> 3M)',
+        description: 'ZECUSDT 16 განსხვავებულ ტაიმფრეიმზე (1m-დან 3M-მდე) Binance-დან - Gaussian, MACD & RSI',
+        layout: '4x4',
+        crosshairSync: true,
+        charts: zec16Charts
+      },
+      {
+        id: 'ltc-16-tf',
+        name: 'Litecoin LTC (16 ტაიმფრეიმი: 1m -> 3M)',
+        description: 'LTCUSDT 16 განსხვავებულ ტაიმფრეიმზე (1m-დან 3M-მდე) Binance-დან - Gaussian, MACD & RSI',
+        layout: '4x4',
+        crosshairSync: true,
+        charts: ltc16Charts
       },
       {
         id: 'scalper-2x2',

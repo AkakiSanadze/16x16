@@ -136,6 +136,12 @@ class AppController {
           } else if (defWs.id === 'xlm-16-tf') {
             const nonXlm = existing.charts?.some((c) => c.symbol !== 'XLMUSDT');
             if (nonXlm || !existing.charts || existing.charts.length < 16) shouldReset = true;
+          } else if (defWs.id === 'zec-16-tf') {
+            const nonZec = existing.charts?.some((c) => c.symbol !== 'ZECUSDT');
+            if (nonZec || !existing.charts || existing.charts.length < 16) shouldReset = true;
+          } else if (defWs.id === 'ltc-16-tf') {
+            const nonLtc = existing.charts?.some((c) => c.symbol !== 'LTCUSDT');
+            if (nonLtc || !existing.charts || existing.charts.length < 16) shouldReset = true;
           }
 
           if (shouldReset) {
@@ -1180,7 +1186,11 @@ class AppController {
       { sym: 'BNBUSDT', price: '585.10', chg: '+0.6%', ex: 'binance' },
       { sym: 'XRPUSDT', price: '0.6120', chg: '+3.1%', ex: 'binance' },
       { sym: 'DOGEUSDT', price: '0.1280', chg: '+5.4%', ex: 'binance' },
-      { sym: 'ADAUSDT', price: '0.4120', chg: '+1.2%', ex: 'binance' },
+      { sym: 'ADAUSDT', price: '0.2252', chg: '+4.5%', ex: 'binance' },
+      { sym: 'TRXUSDT', price: '0.3308', chg: '-0.5%', ex: 'binance' },
+      { sym: 'LTCUSDT', price: '61.59', chg: '+4.2%', ex: 'binance' },
+      { sym: 'ZECUSDT', price: '1,268.99', chg: '+12.0%', ex: 'binance' },
+      { sym: 'DOTUSDT', price: '1.154', chg: '+1.6%', ex: 'binance' },
       { sym: 'XLMUSDT', price: '0.1850', chg: '+5.5%', ex: 'binance' },
       { sym: 'XLMUSDC', price: '0.1849', chg: '+5.5%', ex: 'binance' },
       { sym: 'PAXGUSDT', price: '4,165.80', chg: '+0.5%', ex: 'binance' },
