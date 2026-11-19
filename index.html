@@ -20,9 +20,9 @@
   <meta name="apple-mobile-web-app-title" content="16x16 Pro">
 
   <!-- Stylesheets -->
-  <link rel="stylesheet" href="css/app.css?v=36">
-  <link rel="stylesheet" href="css/components.css?v=36">
-  <link rel="stylesheet" href="css/mobile.css?v=36">
+  <link rel="stylesheet" href="css/app.css?v=37">
+  <link rel="stylesheet" href="css/components.css?v=37">
+  <link rel="stylesheet" href="css/mobile.css?v=37">
 </head>
 <body class="theme-dark">
   <div id="app-root">
@@ -269,6 +269,10 @@
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
               <span>workspace-ის შენახვა</span>
             </button>
+            <button id="btn-sandwich-alerts" class="sandwich-item" title="ყველა ფასის ალერტის სია და წაშლა" onclick="window.app.openAlertsModal()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <span>ფასის ალერტები</span>
+            </button>
             <button id="btn-sandwich-manage-ws" class="sandwich-item" title="არსებული workspace-ების მართვა" onclick="window.app.openWorkspaceModal()">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               <span>workspace-ების მართვა</span>
@@ -504,6 +508,24 @@
       <div class="modal-footer">
         <button class="btn-secondary" onclick="window.app.runPineScript(false)">აქტიურ ჩარტზე გაშვება</button>
         <button class="btn-primary" onclick="window.app.runPineScript(true)">ყველა 16 ჩარტზე დამატება</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Alerts list modal -->
+  <div id="modal-alerts" class="modal">
+    <div class="modal-backdrop"></div>
+    <div class="modal-dialog" style="max-width: 480px;">
+      <div class="modal-header">
+        <span class="modal-title">🔔 ფასის ალერტები</span>
+        <button class="btn-modal-close" aria-label="დახურვა">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="alerts-list" class="alerts-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="window.app.clearTriggeredAlerts()">გამორთულების წაშლა</button>
+        <button class="btn-primary" onclick="window.app.closeAlertsModal()">დახურვა</button>
       </div>
     </div>
   </div>
@@ -827,17 +849,17 @@
   <div id="toast-container" class="toast-container"></div>
 
   <!-- JavaScript Scripts (Local & Offline Ready) -->
-  <script src="js/vendor/lightweight-charts.standalone.production.js?v=36"></script>
-  <script src="js/storage.js?v=36"></script>
-  <script src="js/data-feed.js?v=36"></script>
-  <script src="js/indicators.js?v=36"></script>
-  <script src="js/pine-engine.js?v=36"></script>
-  <script src="js/confluence-radar.js?v=36"></script>
-  <script src="js/alerts.js?v=36"></script>
-  <script src="js/dual-screen.js?v=36"></script>
-  <script src="js/drawing-engine.js?v=36"></script>
-  <script src="js/chart-manager.js?v=36"></script>
-  <script src="js/app.js?v=36"></script>
-  <script src="js/mobile.js?v=36"></script>
+  <script src="js/vendor/lightweight-charts.standalone.production.js?v=37"></script>
+  <script src="js/storage.js?v=37"></script>
+  <script src="js/data-feed.js?v=37"></script>
+  <script src="js/indicators.js?v=37"></script>
+  <script src="js/pine-engine.js?v=37"></script>
+  <script src="js/confluence-radar.js?v=37"></script>
+  <script src="js/alerts.js?v=37"></script>
+  <script src="js/dual-screen.js?v=37"></script>
+  <script src="js/drawing-engine.js?v=37"></script>
+  <script src="js/chart-manager.js?v=37"></script>
+  <script src="js/app.js?v=37"></script>
+  <script src="js/mobile.js?v=37"></script>
 </body>
 </html>

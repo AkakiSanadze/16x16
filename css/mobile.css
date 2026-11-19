@@ -457,6 +457,19 @@
     gap: 8px;
   }
 
+  /* The menu has ~20 rows; without a cap it runs off the phone screen and the
+     lower entries (workspaces, alerts) become unreachable. */
+  .sandwich-menu {
+    max-height: calc(100dvh - var(--mobile-nav-height) - var(--safe-top) - 16px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* The sheet sits on the bottom edge; keep its buttons above the home indicator */
+  .modal .modal-footer {
+    padding-bottom: calc(12px + var(--safe-bottom, 0px));
+  }
+
   /* Minimum comfortable touch target (Apple HIG / WCAG 2.5.5) */
   .mob-action-btn,
   .mob-btn-nav,

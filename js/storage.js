@@ -84,13 +84,47 @@ class StorageManager {
           const record = typeof value === 'object' && value.id === key ? value : { id: key, key, value, updatedAt: Date.now() };
           store.put(record);
           tx.oncomplete = () => resolve(true);
-          tx.onerror = () => resolve(false);
+          tx.onerror = () => {
+            this.reportWriteFailure(storeName);
+            resolve(false);
+          };
         } catch {
+          this.reportWriteFailure(storeName);
           resolve(false);
         }
       });
     }
     return true;
+  }
+
+  /**
+   * A failed write used to be silent: every caller ignored the boolean and the UI
+   * still said "saved". Surface it once a minute instead of on every keystroke.
+   */
+  reportWriteFailure(storeName) {
+    const now = Date.now();
+    if (this._lastFailureAt && now - this._lastFailureAt < 60000) return;
+    this._lastFailureAt = now;
+    console.error('[Storage] Write failed for store:', storeName);
+    if (window.showToast) {
+      window.showToast(
+        'შენახვა ვერ მოხდა',
+        'მონაცემები ვერ ჩაიწერა ბრაუზერის საცავში (ადგილი ალბათ გადავსებულია). გახსენი მენიუ → JSON ექსპორტი, რომ არ დაკარგო.',
+        'error'
+      );
+    }
+  }
+
+  /** Close the connection so deleteDatabase() is not blocked by it. */
+  close() {
+    try {
+      if (this.db) {
+        this.db.close();
+        this.db = null;
+      }
+    } catch (e) {
+      console.warn('[Storage] close failed:', e);
+    }
   }
 
   async getAll(storeName) {

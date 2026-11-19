@@ -17,15 +17,18 @@ class AlertsManager {
         const saved = await window.storageManager.get('settings', 'alerts');
         if (saved && Array.isArray(saved)) {
           this.alerts = saved;
+          this.pruneStale();
           return;
         } else if (saved && Array.isArray(saved.value)) {
           this.alerts = saved.value;
+          this.pruneStale();
           return;
         }
       }
       const raw = localStorage.getItem('16x16_price_alerts');
       if (raw) {
         this.alerts = JSON.parse(raw);
+        this.pruneStale();
       }
     } catch (e) {
       console.warn('[Alerts] Error loading alerts from storage:', e);
@@ -128,6 +131,24 @@ class AlertsManager {
   removeAlert(alertId) {
     this.alerts = this.alerts.filter((a) => a.id !== alertId);
     this.saveToStorage();
+    return this.alerts.length;
+  }
+
+  clearTriggered() {
+    this.alerts = this.alerts.filter((a) => !a.triggered);
+    this.saveToStorage();
+    return this.alerts.length;
+  }
+
+  /**
+   * Triggered alerts used to live forever: they are invisible on the chart
+   * (inactive) but still occupy storage. Drop them after a day.
+   */
+  pruneStale(maxAgeMs = 24 * 60 * 60 * 1000) {
+    const now = Date.now();
+    const before = this.alerts.length;
+    this.alerts = this.alerts.filter((a) => !a.triggered || !a.triggeredAt || now - a.triggeredAt < maxAgeMs);
+    if (this.alerts.length !== before) this.saveToStorage();
   }
 
   getAlertsForChart(chartId, symbol = null) {
@@ -153,6 +174,7 @@ class AlertsManager {
 
       if (triggered) {
         alert.triggered = true;
+        alert.triggeredAt = Date.now();
         alert.active = false;
         stateChanged = true;
         this.triggerAlert(alert, currentPrice);

@@ -19,7 +19,7 @@ class AppController {
 
     // 1. Register PWA Service Worker (cache lifecycle managed in sw.js)
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=36').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=37').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
@@ -278,6 +278,14 @@ class AppController {
   async switchWorkspace(selectedId) {
     const target = this.allWorkspaces.find((w) => w.id === selectedId);
     if (!target) return false;
+
+    // Persist what is actually on screen before leaving. Switching used to rebuild
+    // the grid from the last explicit save, so edits made in a workspace silently
+    // disappeared the moment you navigated away and back.
+    if (this.currentWorkspace && this.currentWorkspace.id !== target.id && window.chartManager && window.chartManager.charts.size > 0) {
+      await this.overwriteWorkspace(this.currentWorkspace.id, false, true);
+    }
+
     this.currentWorkspace = target;
     localStorage.setItem('16x16_active_workspace_id', target.id);
     await window.chartManager.initLayout(this.currentWorkspace);
@@ -1584,7 +1592,7 @@ class AppController {
     this.showToast('გადარქმევა', `სივრცეს ეწოდა "${ws.name}"`, 'success');
   }
 
-  async overwriteWorkspace(id, needConfirm = true) {
+  async overwriteWorkspace(id, needConfirm = true, silent = false) {
     const ws = this.allWorkspaces.find((w) => w.id === id);
     if (!ws) return;
 
@@ -1622,7 +1630,9 @@ class AppController {
 
     this.renderWorkspaceSelect();
     this.renderWorkspaceManagerList();
-    this.showToast('გადაწერა', `სივრცე "${ws.name}" წარმატებით განახლდა მიმდინარე ჩარტებით!`, 'success');
+    if (!silent) {
+      this.showToast('გადაწერა', `სივრცე "${ws.name}" წარმატებით განახლდა მიმდინარე ჩარტებით!`, 'success');
+    }
   }
 
   async deleteWorkspace(id) {
@@ -1853,6 +1863,69 @@ class AppController {
     this.saveActiveSession();
   }
 
+  // ---------------- Price alerts ----------------
+
+  openAlertsModal() {
+    this.renderAlertsList();
+    const modal = document.getElementById('modal-alerts');
+    if (modal) modal.classList.add('open');
+  }
+
+  closeAlertsModal() {
+    const modal = document.getElementById('modal-alerts');
+    if (modal) modal.classList.remove('open');
+  }
+
+  renderAlertsList() {
+    const list = document.getElementById('alerts-list');
+    if (!list || !window.alertsManager) return;
+
+    const alerts = (window.alertsManager.alerts || [])
+      .slice()
+      .sort((a, b) => (a.triggered === b.triggered ? (b.createdAt || 0) - (a.createdAt || 0) : a.triggered ? 1 : -1));
+
+    if (alerts.length === 0) {
+      list.innerHTML = '<div class="alerts-empty">ალერტები არ არის. დააჭირე ჩარტის 🔔 ღილაკს ფასის დონის დასამატებლად.</div>';
+      return;
+    }
+
+    list.innerHTML = alerts
+      .map((a) => {
+        const price = Number(a.price);
+        const priceText = Number.isFinite(price)
+          ? price.toLocaleString(undefined, { maximumFractionDigits: 6 })
+          : '—';
+        return `<div class="alert-row ${a.triggered ? 'is-triggered' : ''}">
+          <div class="alert-main">
+            <span class="alert-symbol">${this.escapeHtml(a.symbol)}</span>
+            <span class="alert-dir">${a.direction === 'above' ? '≥' : '≤'} $${priceText}</span>
+          </div>
+          <div class="alert-meta">${a.triggered ? 'გავიდა' : 'აქტიური'}${
+            Number.isInteger(a.chartId) ? ` · ჩარტი ${a.chartId + 1}` : ''
+          }</div>
+          <button class="alert-del" data-alert-id="${this.escapeHtml(String(a.id))}" title="წაშლა" aria-label="ალერტის წაშლა">✕</button>
+        </div>`;
+      })
+      .join('');
+
+    list.querySelectorAll('.alert-del').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        window.alertsManager.removeAlert(btn.dataset.alertId);
+        this.renderAlertsList();
+        if (window.chartManager) window.chartManager.charts.forEach((w) => window.chartManager.renderChartAlerts(w));
+      });
+    });
+  }
+
+  clearTriggeredAlerts() {
+    if (!window.alertsManager) return;
+    const before = window.alertsManager.alerts.length;
+    window.alertsManager.clearTriggered();
+    this.renderAlertsList();
+    if (window.chartManager) window.chartManager.charts.forEach((w) => window.chartManager.renderChartAlerts(w));
+    this.showToast('ალერტები', `წაიშალა ${before - window.alertsManager.alerts.length} გამორთული ალერტი`, 'info');
+  }
+
   async hardResetApp() {
     if (confirm('ნამდვილად გსურთ ქეშის გასუფთავება და აპლიკაციის თავიდან ჩატვირთვა?')) {
       try {
@@ -1869,9 +1942,28 @@ class AppController {
           }
         }
         if ('indexedDB' in window) {
-          try {
-            indexedDB.deleteDatabase('MultiChart16x16DB');
-          } catch (err) {}
+          // deleteDatabase stays pending forever while our own connection is open,
+          // so close it first and wait for the request (or a 3 s timeout).
+          if (window.storageManager && typeof window.storageManager.close === 'function') {
+            window.storageManager.close();
+          }
+          await new Promise((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              resolve();
+            };
+            try {
+              const req = indexedDB.deleteDatabase('MultiChart16x16DB');
+              req.onsuccess = finish;
+              req.onerror = finish;
+              req.onblocked = finish;
+            } catch (err) {
+              finish();
+            }
+            setTimeout(finish, 3000);
+          });
         }
         localStorage.clear();
         sessionStorage.clear();
