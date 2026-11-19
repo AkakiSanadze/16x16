@@ -4,27 +4,50 @@
  */
 class IndicatorsEngine {
   /**
+   * Numeric series with non-finite values forward-filled.
+   *
+   * A single NaN close used to poison the running accumulator of SMA/EMA/ATR/RSI
+   * for the rest of the chart (every later point became NaN). Forward-filling the
+   * bad value keeps the line continuous instead of silently blanking it out, and
+   * leaves leading NaNs intact so warm-up is still honest.
+   */
+  static finiteSeries(data, source = 'close') {
+    const out = new Array(data.length);
+    let last = NaN;
+    for (let i = 0; i < data.length; i++) {
+      const raw = typeof data[i] === 'number' ? data[i] : data[i][source];
+      const val = typeof raw === 'number' && Number.isFinite(raw) ? raw : last;
+      out[i] = Number.isFinite(val) ? val : NaN;
+      if (Number.isFinite(val)) last = val;
+    }
+    return out;
+  }
+
+  /**
    * Simple Moving Average (SMA)
    */
   static calculateSMA(data, period = 20, source = 'close') {
     const results = [];
     if (!data || data.length < period) return results;
 
+    const vals = this.finiteSeries(data, source);
     let sum = 0;
+    let filled = 0;
     for (let i = 0; i < data.length; i++) {
-      const val = typeof data[i] === 'number' ? data[i] : data[i][source];
-      sum += val;
-
-      if (i >= period) {
-        const oldVal = typeof data[i - period] === 'number' ? data[i - period] : data[i - period][source];
-        sum -= oldVal;
+      const val = vals[i];
+      if (!Number.isFinite(val)) {
+        sum = 0;
+        filled = 0;
+        continue;
       }
-
-      if (i >= period - 1) {
-        results.push({
-          time: data[i].time,
-          value: sum / period
-        });
+      sum += val;
+      filled++;
+      if (filled > period) {
+        sum -= vals[i - period];
+        filled = period;
+      }
+      if (filled >= period) {
+        results.push({ time: data[i].time, value: sum / period });
       }
     }
     return results;
@@ -38,20 +61,20 @@ class IndicatorsEngine {
     if (!data || data.length < period) return results;
 
     const k = 2 / (period + 1);
-    let sum = 0;
+    const vals = this.finiteSeries(data, source);
+    const firstValid = vals.findIndex((v) => Number.isFinite(v));
+    if (firstValid === -1 || vals.length - firstValid < period) return results;
 
-    // Initial SMA for first value
-    for (let i = 0; i < period; i++) {
-      const val = typeof data[i] === 'number' ? data[i] : data[i][source];
-      sum += val;
+    let sum = 0;
+    for (let i = firstValid; i < firstValid + period; i++) {
+      sum += vals[i];
     }
 
     let ema = sum / period;
-    results.push({ time: data[period - 1].time, value: ema });
+    results.push({ time: data[firstValid + period - 1].time, value: ema });
 
-    for (let i = period; i < data.length; i++) {
-      const val = typeof data[i] === 'number' ? data[i] : data[i][source];
-      ema = val * k + ema * (1 - k);
+    for (let i = firstValid + period; i < data.length; i++) {
+      ema = vals[i] * k + ema * (1 - k);
       results.push({
         time: data[i].time,
         value: ema
@@ -76,6 +99,7 @@ class IndicatorsEngine {
     const smaList = this.calculateSMA(data, period, source);
     const smaMap = new Map();
     smaList.forEach((item) => smaMap.set(item.time, item.value));
+    const vals = this.finiteSeries(data, source);
 
     for (let i = period - 1; i < data.length; i++) {
       const time = data[i].time;
@@ -83,10 +107,16 @@ class IndicatorsEngine {
       if (ma === undefined) continue;
 
       let varianceSum = 0;
+      let usable = true;
       for (let j = 0; j < period; j++) {
-        const val = typeof data[i - j] === 'number' ? data[i - j] : data[i - j][source];
-        varianceSum += Math.pow(val - ma, 2);
+        const v = vals[i - j];
+        if (!Number.isFinite(v)) {
+          usable = false;
+          break;
+        }
+        varianceSum += Math.pow(v - ma, 2);
       }
+      if (!usable) continue;
       const stdev = Math.sqrt(varianceSum / period);
 
       upper.push({ time, value: ma + mult * stdev });
@@ -104,13 +134,22 @@ class IndicatorsEngine {
     const results = [];
     if (!data || data.length < period + 1) return results;
 
+    const vals = this.finiteSeries(data, source);
+    // No movement at all is a neutral market (50), not an overbought extreme (100):
+    // the app itself generates flat gap-filler bars.
+    const rsiFrom = (gain, loss) => {
+      if (gain === 0 && loss === 0) return 50;
+      if (loss === 0) return 100;
+      if (gain === 0) return 0;
+      return 100 - 100 / (1 + gain / loss);
+    };
+
     let avgGain = 0;
     let avgLoss = 0;
 
     for (let i = 1; i <= period; i++) {
-      const prev = typeof data[i - 1] === 'number' ? data[i - 1] : data[i - 1][source];
-      const curr = typeof data[i] === 'number' ? data[i] : data[i][source];
-      const change = curr - prev;
+      const change = vals[i] - vals[i - 1];
+      if (!Number.isFinite(change)) continue;
       if (change > 0) avgGain += change;
       else avgLoss += Math.abs(change);
     }
@@ -118,23 +157,17 @@ class IndicatorsEngine {
     avgGain /= period;
     avgLoss /= period;
 
-    const initialRsi = avgLoss === 0 ? 100 : (avgGain === 0 ? 0 : 100 - (100 / (1 + (avgGain / avgLoss))));
-    results.push({ time: data[period].time, value: initialRsi });
+    results.push({ time: data[period].time, value: rsiFrom(avgGain, avgLoss) });
 
     for (let i = period + 1; i < data.length; i++) {
-      const prev = typeof data[i - 1] === 'number' ? data[i - 1] : data[i - 1][source];
-      const curr = typeof data[i] === 'number' ? data[i] : data[i][source];
-      const change = curr - prev;
-
-      const gain = change > 0 ? change : 0;
-      const loss = change < 0 ? Math.abs(change) : 0;
-
-      avgGain = (avgGain * (period - 1) + gain) / period;
-      avgLoss = (avgLoss * (period - 1) + loss) / period;
-
-      const rsi = avgLoss === 0 ? 100 : (avgGain === 0 ? 0 : 100 - (100 / (1 + (avgGain / avgLoss))));
-
-      results.push({ time: data[i].time, value: rsi });
+      const change = vals[i] - vals[i - 1];
+      if (Number.isFinite(change)) {
+        const gain = change > 0 ? change : 0;
+        const loss = change < 0 ? Math.abs(change) : 0;
+        avgGain = (avgGain * (period - 1) + gain) / period;
+        avgLoss = (avgLoss * (period - 1) + loss) / period;
+      }
+      results.push({ time: data[i].time, value: rsiFrom(avgGain, avgLoss) });
     }
 
     return results;
@@ -148,7 +181,9 @@ class IndicatorsEngine {
     const signalLine = [];
     const histogram = [];
 
-    if (!data || data.length < slowPeriod + signalPeriod) {
+    // macdSeries has (len - slowPeriod + 1) points, so the signal needs
+    // slowPeriod + signalPeriod - 1 bars in total (34 for 12/26/9), not 35.
+    if (!data || data.length < slowPeriod + signalPeriod - 1) {
       return { macd: macdLine, signal: signalLine, hist: histogram };
     }
 
@@ -212,6 +247,7 @@ class IndicatorsEngine {
     if (!data || data.length < period + 1) return results;
 
     const trValues = [];
+    let lastTr = null;
     for (let i = 1; i < data.length; i++) {
       const curr = data[i];
       const prev = data[i - 1];
@@ -220,8 +256,13 @@ class IndicatorsEngine {
         Math.abs(curr.high - prev.close),
         Math.abs(curr.low - prev.close)
       );
-      trValues.push({ time: curr.time, value: tr });
+      // One broken candle used to make every following ATR value NaN.
+      const value = Number.isFinite(tr) ? tr : lastTr;
+      if (!Number.isFinite(value)) continue;
+      lastTr = value;
+      trValues.push({ time: curr.time, value });
     }
+    if (trValues.length < period) return results;
 
     let sum = 0;
     for (let i = 0; i < period; i++) {

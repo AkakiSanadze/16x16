@@ -19,7 +19,7 @@ class AppController {
 
     // 1. Register PWA Service Worker (cache lifecycle managed in sw.js)
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=37').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=38').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;

@@ -54,24 +54,44 @@ const PineRuntime = {
     const result = new Array(series.length).fill(NaN);
     if (!series || series.length < period + 1) return result;
 
+    // Skip the warm-up NaNs that sma()/ema() leave at the start: seeding the loop
+    // at index 1 made `rsi(sma(close, 20), 14)` entirely blank.
+    let firstValid = -1;
+    for (let i = 0; i < series.length; i++) {
+      if (Number.isFinite(series[i])) {
+        firstValid = i;
+        break;
+      }
+    }
+    if (firstValid === -1 || series.length - firstValid < period + 1) return result;
+
+    const rsiFrom = (gain, loss) => {
+      if (gain === 0 && loss === 0) return 50;
+      if (loss === 0) return 100;
+      if (gain === 0) return 0;
+      return 100 - 100 / (1 + gain / loss);
+    };
+
     let avgGain = 0;
     let avgLoss = 0;
-    for (let i = 1; i <= period; i++) {
+    for (let i = firstValid + 1; i <= firstValid + period; i++) {
       const chg = series[i] - series[i - 1];
       if (chg > 0) avgGain += chg;
       else avgLoss += Math.abs(chg);
     }
     avgGain /= period;
     avgLoss /= period;
-    result[period] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+    result[firstValid + period] = rsiFrom(avgGain, avgLoss);
 
-    for (let i = period + 1; i < series.length; i++) {
+    for (let i = firstValid + period + 1; i < series.length; i++) {
       const chg = series[i] - series[i - 1];
-      const gain = chg > 0 ? chg : 0;
-      const loss = chg < 0 ? Math.abs(chg) : 0;
-      avgGain = (avgGain * (period - 1) + gain) / period;
-      avgLoss = (avgLoss * (period - 1) + loss) / period;
-      result[i] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+      if (Number.isFinite(chg)) {
+        const gain = chg > 0 ? chg : 0;
+        const loss = chg < 0 ? Math.abs(chg) : 0;
+        avgGain = (avgGain * (period - 1) + gain) / period;
+        avgLoss = (avgLoss * (period - 1) + loss) / period;
+      }
+      result[i] = rsiFrom(avgGain, avgLoss);
     }
     return result;
   },
@@ -194,8 +214,38 @@ const PineRuntime = {
     return result;
   },
 
-  mfi(hlc3, period = 14) {
-    return this.rsi(hlc3, period);
+  /** Money Flow Index — needs traded volume, so it takes the candle series. */
+  mfi(candles, src = null, period = 14) {
+    const n = candles ? candles.length : 0;
+    const out = new Array(n).fill(NaN);
+    if (n < period + 1) return out;
+
+    const tp = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const c = candles[i];
+      if (Array.isArray(src)) tp[i] = Number.isFinite(src[i]) ? src[i] : (c.high + c.low + c.close) / 3;
+      else if (typeof src === 'number') tp[i] = src;
+      else tp[i] = (c.high + c.low + c.close) / 3;
+    }
+
+    const posFlow = new Array(n).fill(0);
+    const negFlow = new Array(n).fill(0);
+    for (let i = 1; i < n; i++) {
+      const flow = tp[i] * (Number.isFinite(candles[i].volume) ? candles[i].volume : 0);
+      if (tp[i] > tp[i - 1]) posFlow[i] = flow;
+      else if (tp[i] < tp[i - 1]) negFlow[i] = flow;
+    }
+
+    for (let i = period; i < n; i++) {
+      let pos = 0;
+      let neg = 0;
+      for (let j = i - period + 1; j <= i; j++) {
+        pos += posFlow[j];
+        neg += negFlow[j];
+      }
+      out[i] = neg === 0 ? (pos === 0 ? 50 : 100) : 100 - 100 / (1 + pos / neg);
+    }
+    return out;
   },
 
   macd(source, fast = 12, slow = 26, signal = 9) {
@@ -212,8 +262,11 @@ const PineRuntime = {
     const diplus = new Array(candles.length).fill(NaN);
     const diminus = new Array(candles.length).fill(NaN);
     const adx = new Array(candles.length).fill(NaN);
+    // findIndex inside the loop was O(n^2): 12.5M comparisons for 5000 bars.
+    const indexByTime = new Map();
+    for (let i = 0; i < candles.length; i++) indexByTime.set(candles[i].time, i);
     list.forEach((item) => {
-      const idx = candles.findIndex((c) => c.time === item.time);
+      const idx = indexByTime.has(item.time) ? indexByTime.get(item.time) : -1;
       if (idx !== -1) {
         diplus[idx] = item.plusDI;
         diminus[idx] = item.minusDI;
@@ -309,6 +362,22 @@ const PineRuntime = {
       res[i] = c ? va : vb;
     }
     return res;
+  },
+
+  /** Element-wise application for series arguments (math.max(close, open) etc.). */
+  _zip(a, b, fn) {
+    const arrA = Array.isArray(a);
+    const arrB = Array.isArray(b);
+    if (!arrA && !arrB) return fn(a, b);
+    const n = arrA ? a.length : b.length;
+    const out = new Array(n);
+    for (let i = 0; i < n; i++) out[i] = fn(arrA ? a[i] : a, arrB ? b[i] : b);
+    return out;
+  },
+
+  _map1(a, fn) {
+    if (!Array.isArray(a)) return fn(a);
+    return a.map((v) => fn(v));
   },
 
   _ref(series, offset = 1) {
@@ -489,16 +558,27 @@ class PineEngine {
         huge: 'huge'
       };
       const math = {
-        abs: Math.abs,
-        max: Math.max,
-        min: Math.min,
-        sqrt: Math.sqrt,
-        round: Math.round,
-        floor: Math.floor,
-        ceil: Math.ceil,
-        log: Math.log,
-        pow: Math.pow,
-        sum: (val, len) => (Array.isArray(val) ? val.slice(-len).reduce((a, b) => a + b, 0) : val * (len || 1))
+        abs: (a) => PineRuntime._map1(a, Math.abs),
+        max: (a, b) => PineRuntime._zip(a, b, Math.max),
+        min: (a, b) => PineRuntime._zip(a, b, Math.min),
+        sqrt: (a) => PineRuntime._map1(a, Math.sqrt),
+        round: (a) => PineRuntime._map1(a, Math.round),
+        floor: (a) => PineRuntime._map1(a, Math.floor),
+        ceil: (a) => PineRuntime._map1(a, Math.ceil),
+        log: (a) => PineRuntime._map1(a, Math.log),
+        pow: (a, b) => PineRuntime._zip(a, b, Math.pow),
+        sum: (val, len = 14) => {
+          if (!Array.isArray(val)) return val * len;
+          const out = new Array(val.length).fill(NaN);
+          let acc = 0;
+          for (let i = 0; i < val.length; i++) {
+            const v = Number.isFinite(val[i]) ? val[i] : 0;
+            acc += v;
+            if (i >= len) acc -= Number.isFinite(val[i - len]) ? val[i - len] : 0;
+            if (i >= len - 1) out[i] = acc;
+          }
+          return out;
+        }
       };
       const array = {
         new_float: (size = 0, initial_value = 0) => new Array(size).fill(initial_value),
@@ -589,6 +669,9 @@ class PineEngine {
       l = l.replace(/\bta\.atr\s*\(/g, 'PineRuntime.atr(candles, ')
            .replace(/(?<!\.)\batr\s*\(/g, 'PineRuntime.atr(candles, ');
 
+      // MFI needs volume, so it takes the candle array (signature: mfi(candles, src, period))
+      l = l.replace(/\bta\.mfi\s*\(/g, 'PineRuntime.mfi(candles, ');
+
       // Handle dmi with candles parameter
       l = l.replace(/\bta\.dmi\s*\(/g, 'PineRuntime.dmi(candles, ')
            .replace(/(?<!\.)\bdmi\s*\(/g, 'PineRuntime.dmi(candles, ');
@@ -604,7 +687,19 @@ class PineEngine {
       l = l.replace(/\bta\.([a-zA-Z0-9_]+)\s*\(/g, 'PineRuntime.$1(');
 
       // Support v4 without ta. prefix
-      l = l.replace(/(?<!\.)\b(sma|ema|rsi|macd|crossover|crossunder|highest|lowest|change|cci|stoch|mfi)\s*\(/g, 'PineRuntime.$1(');
+      l = l.replace(/(?<!\.)\b(sma|ema|rsi|macd|crossover|crossunder|highest|lowest|change|cci|stoch)\s*\(/g, 'PineRuntime.$1(')
+           .replace(/(?<!\.)\bmfi\s*\(/g, 'PineRuntime.mfi(candles, ');
+
+      // Vectorize expressions written inline inside plot()/plotshape(). Only assignment
+      // right-hand sides used to be transformed, so `plot(close - open)` reached the
+      // runtime as array arithmetic (NaN) and silently produced zero plot points.
+      // Handles both `plot(expr)` and `plot(expr, { ... })`.
+      l = l.replace(/^(plot|plotshape)\(([\s\S]*)\)$/, (m, fnName, inner) => {
+        const parts = this._splitArgs(inner);
+        if (!parts.length) return m;
+        parts[0] = this.transformPineExpression(parts[0]);
+        return `${fnName}(${parts.join(', ')})`;
+      });
 
       // Handle reassignments `:=` to `=`
       const isReassignment = l.includes(':=');
@@ -671,16 +766,48 @@ class PineEngine {
     }
   }
 
+  /** Split a Pine argument list on top-level commas (quotes, parens and braces aware). */
+  _splitArgs(str) {
+    const parts = [];
+    let cur = '';
+    let depth = 0;
+    let quote = null;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      if (quote) {
+        cur += ch;
+        if (ch === quote && str[i - 1] !== '\\') quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        cur += ch;
+        continue;
+      }
+      if (ch === '(' || ch === '[' || ch === '{') depth++;
+      else if (ch === ')' || ch === ']' || ch === '}') depth--;
+      if (ch === ',' && depth === 0) {
+        parts.push(cur.trim());
+        cur = '';
+        continue;
+      }
+      cur += ch;
+    }
+    if (cur.trim()) parts.push(cur.trim());
+    return parts;
+  }
+
   transformPineExpression(expr) {
     if (!expr) return expr;
     expr = expr.trim();
     if (expr.endsWith(';')) expr = expr.slice(0, -1).trim();
 
     // 1. Bracket series offset: close[1] -> PineRuntime._ref(close, 1)
-    expr = expr.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\[\s*(\d+)\s*\]/g, 'PineRuntime._ref($1, $2)');
+    expr = expr.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\[\s*(\d+|[a-zA-Z_][a-zA-Z0-9_]*)\s*\]/g, 'PineRuntime._ref($1, $2)');
 
     // 2. Tokenize expression
     const tokens = [];
+    let mutated = false;
     let i = 0;
     while (i < expr.length) {
       const ch = expr[i];
@@ -730,15 +857,22 @@ class PineEngine {
         i += idStr.length;
         if (i < expr.length && expr[i] === '(') {
           let depth = 1;
-          let fnCallStr = idStr + '(';
+          let inner = '';
           i++;
           while (i < expr.length && depth > 0) {
             const c = expr[i++];
-            fnCallStr += c;
             if (c === '(') depth++;
-            else if (c === ')') depth--;
+            else if (c === ')') {
+              depth--;
+              if (depth === 0) break;
+            }
+            inner += c;
           }
-          tokens.push({ type: 'LITERAL', val: fnCallStr });
+          // Arguments may themselves be series expressions: sma(close - open, 3).
+          const args = this._splitArgs(inner).map((a) => this.transformPineExpression(a));
+          const rebuilt = `${idStr}(${args.join(', ')})`;
+          if (rebuilt !== `${idStr}(${inner})`) mutated = true;
+          tokens.push({ type: 'LITERAL', val: rebuilt });
         } else {
           tokens.push({ type: 'IDENT', val: idStr });
         }
@@ -759,7 +893,10 @@ class PineEngine {
     }
 
     const hasVectorOp = tokens.some((t) => t.type === 'OP' && ['+', '-', '*', '/', '%', '>', '<', '>=', '<=', '==', '!=', '&&', '||', '?'].includes(t.val));
-    if (!hasVectorOp) return expr;
+    if (!hasVectorOp) {
+      // No operator at this level, but an argument was rewritten (sma(close - open, 3)).
+      return mutated ? tokens.map((t) => t.val).join(' ') : expr;
+    }
 
     let pos = 0;
     const peek = () => tokens[pos];
