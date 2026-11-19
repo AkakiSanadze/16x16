@@ -257,10 +257,17 @@ class MobileManager {
       window.chartManager.reflowAllCharts();
     }
 
+    this.updateLayoutButton();
+  }
+
+  /** Keeps the 1x1 / 2x2 button label equal to the grid actually rendered. */
+  updateLayoutButton() {
     const btnLayout = document.getElementById('mob-btn-layout-toggle');
-    if (btnLayout) {
-      btnLayout.textContent = this.currentMobileLayout;
-    }
+    if (!btnLayout || !window.chartManager) return;
+    const layout = window.chartManager.activeLayout;
+    const label = (layout === '1x1' || layout === '2x2') ? layout : this.currentMobileLayout;
+    btnLayout.textContent = label;
+    btnLayout.title = `ბადის რეჟიმი: ${label} (დაჭირე შესაცვლელად)`;
   }
 
   enableMobileMode() {
@@ -274,6 +281,7 @@ class MobileManager {
     window.chartManager.updateVisibilityByLayout();
     window.chartManager.reflowAllCharts();
     this.updateActiveChartUI(this.activeChartIndex);
+    this.updateLayoutButton();
   }
 
   disableMobileMode() {
@@ -281,6 +289,7 @@ class MobileManager {
     window.chartManager.soloChartId = null;
     window.chartManager.setLayout(this.prevDesktopLayout || '2x4');
     window.chartManager.reflowAllCharts();
+    this.updateLayoutButton();
   }
 
   handleResize() {

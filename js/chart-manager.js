@@ -1493,20 +1493,32 @@ class ChartManager {
         wrapper.candles = klines;
       }
 
+      const isReferenceSeries = hasData && klines.some((k) => k.isReference);
       const offlineBadge = document.getElementById(`offline-badge-${id}`);
       if (offlineBadge) {
-        offlineBadge.style.display = hasData ? 'none' : 'inline-block';
-        offlineBadge.textContent = hasData ? 'OFFLINE' : 'NO DATA';
-        offlineBadge.style.cursor = hasData ? 'default' : 'pointer';
-        offlineBadge.title = hasData
-          ? 'ქსელის შეფერხება: სათადარიგო ოფლაინ მონაცემები'
-          : 'მონაცემები მიუწვდომელია — დაჭირე ხელახლა ჩასატვირთად';
-        offlineBadge.onclick = hasData
-          ? null
-          : (ev) => {
-              if (ev) ev.stopPropagation();
-              this.loadChartData(wrapper);
-            };
+        if (!hasData) {
+          offlineBadge.style.display = 'inline-block';
+          offlineBadge.textContent = 'NO DATA';
+          offlineBadge.style.background = 'rgba(242, 54, 69, 0.2)';
+          offlineBadge.style.color = '#ff5252';
+          offlineBadge.style.cursor = 'pointer';
+          offlineBadge.title = 'მონაცემები მიუწვდომელია — დაჭირე ხელახლა ჩასატვირთად';
+          offlineBadge.onclick = (ev) => {
+            if (ev) ev.stopPropagation();
+            this.loadChartData(wrapper);
+          };
+        } else if (isReferenceSeries) {
+          offlineBadge.style.display = 'inline-block';
+          offlineBadge.textContent = 'REFERENCE';
+          offlineBadge.style.background = 'rgba(255, 214, 0, 0.18)';
+          offlineBadge.style.color = '#ffd600';
+          offlineBadge.style.cursor = 'default';
+          offlineBadge.title = 'ხელით შედგენილი საცნობარო ისტორია — ავტომატურად არ განახლდება';
+          offlineBadge.onclick = null;
+        } else {
+          offlineBadge.style.display = 'none';
+          offlineBadge.onclick = null;
+        }
       }
 
       if (hasData) {

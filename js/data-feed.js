@@ -252,6 +252,7 @@ class DataFeedManager {
   static aggregateKlines(rawKlines, targetInterval) {
     if (!rawKlines || rawKlines.length === 0) return [];
     const isFallback = Boolean(rawKlines[0]?.isFallback);
+    const isReference = Boolean(rawKlines[0]?.isReference);
     const result = [];
     let cur = null;
 
@@ -269,6 +270,7 @@ class DataFeedManager {
           color: bar.close >= bar.open ? '#089981' : '#f23645'
         };
         if (isFallback) cur.isFallback = true;
+        if (isReference) cur.isReference = true;
       } else {
         cur.high = Math.max(cur.high, bar.high);
         cur.low = Math.min(cur.low, bar.low);
@@ -276,6 +278,7 @@ class DataFeedManager {
         cur.volume += bar.volume;
         cur.color = cur.close >= cur.open ? '#089981' : '#f23645';
         if (isFallback) cur.isFallback = true;
+        if (isReference) cur.isReference = true;
       }
     }
     if (cur) result.push(cur);
@@ -898,9 +901,11 @@ class DataFeedManager {
       } catch (e2) {}
     }
 
-    // Accurate Monthly fallback matching TradingView reference
+    // Hand-maintained monthly reference table for DIEM (see DIEM_MONTHLY_HISTORY).
+    // Real history, but NOT live: each bar is tagged isReference so the chart can
+    // say so instead of implying the series is being updated automatically.
     if (['1M', '3M', '6M', '1Y', '12M'].includes(interval)) {
-      const monthlyBars = DIEM_MONTHLY_HISTORY.map(b => ({ ...b }));
+      const monthlyBars = DIEM_MONTHLY_HISTORY.map(b => ({ ...b, isReference: true }));
       const last = monthlyBars[monthlyBars.length - 1];
       // Only extend the last monthly bar when a real quote was actually observed.
       if (last && livePrice) {

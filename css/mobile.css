@@ -4,7 +4,7 @@
    =================================================================== */
 
 :root {
-  --mobile-bar-height: 98px;
+  --mobile-bar-height: 102px; /* 16px collapse strip + 38px charts row + 44px actions row + border */
   --mobile-nav-height: 46px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -23,7 +23,7 @@
 /* ===================================================================
    Mobile Media Query (Screens <= 768px)
    =================================================================== */
-@media (max-width: 768px) {
+@media (max-width: 768px), (max-height: 520px) and (max-width: 950px) {
   /* Safe Area handling */
   #app-root {
     width: 100vw;
@@ -187,7 +187,7 @@
     border-radius: 12px !important;
     padding: 8px !important;
     gap: 6px !important;
-    z-index: 3000 !important;
+    z-index: 1900 !important; /* below the 2000 modal layer, above the 1200 bar */
     box-shadow: 0 12px 36px rgba(0, 0, 0, 0.85) !important;
     animation: mobileDrawIn 0.2s ease-out;
   }
@@ -457,6 +457,15 @@
     gap: 8px;
   }
 
+  /* Minimum comfortable touch target (Apple HIG / WCAG 2.5.5) */
+  .mob-action-btn,
+  .mob-btn-nav,
+  .mob-chart-pill,
+  .btn-mobile-draw-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
   .mob-tf-chips {
     display: flex;
     align-items: center;
@@ -540,6 +549,7 @@
     width: 100% !important;
     max-width: 100% !important;
     max-height: 85vh !important;
+    max-height: 85dvh !important;
     border-radius: 18px 18px 0 0 !important;
     border-bottom: none !important;
     margin: 0 !important;
@@ -565,6 +575,7 @@
 
   .modal-body {
     max-height: 65vh;
+    max-height: 65dvh;
   }
 
   /* Sandwich Menu as Bottom Sheet */
@@ -576,6 +587,7 @@
     right: 0 !important;
     width: 100% !important;
     max-height: 82vh !important;
+    max-height: 82dvh !important;
     border-radius: 18px 18px 0 0 !important;
     border-bottom: none !important;
     z-index: 5000 !important;
@@ -638,18 +650,64 @@
     height: var(--mobile-nav-height);
   }
 
+  /* One compact row: chart stepper + layout toggle | timeframes | action buttons.
+     The 16 chart pills are dropped in landscape (swipe and the ◀ ▶ buttons still
+     switch charts), which keeps every control on screen at 844x390. */
   .mobile-bottom-bar {
     height: calc(var(--mobile-bar-height) + var(--safe-bottom));
+    flex-direction: row !important;
+    align-items: center;
+    gap: 6px;
+    padding-left: calc(8px + var(--safe-left));
+    padding-right: calc(8px + var(--safe-right));
   }
 
-  /* In landscape, merge bottom bar into a single row */
+  .mob-chart-pills-track {
+    display: none;
+  }
+
+  /* The collapse strip is full-width in the column layout; in one row it must not
+     eat the whole bar (that pushed every control off the right edge). */
+  .mob-btn-collapse-bar {
+    width: auto;
+    height: 100%;
+    flex: 0 0 auto;
+    padding: 0 4px;
+    border-bottom: none;
+  }
+
+  .mob-collapse-grip,
+  .mob-collapse-text {
+    display: none;
+  }
+
   .mob-bar-row-charts {
-    height: calc(var(--mobile-bar-height) - 16px);
+    flex: 0 0 auto;
+    height: 100%;
+    gap: 4px;
     border-bottom: none;
   }
 
   .mob-bar-row-actions {
-    display: none;
+    display: flex;
+    flex: 1 1 auto;
+    height: 100%;
+    min-width: 0;
+    padding: 0;
+    gap: 6px;
+    justify-content: flex-end;
+  }
+
+  .mob-tf-chips {
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+    overflow-x: auto;
+  }
+
+  .mob-action-group {
+    flex: 0 0 auto;
+    gap: 2px;
   }
 
   .main-wrapper {

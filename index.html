@@ -20,9 +20,9 @@
   <meta name="apple-mobile-web-app-title" content="16x16 Pro">
 
   <!-- Stylesheets -->
-  <link rel="stylesheet" href="css/app.css?v=35">
-  <link rel="stylesheet" href="css/components.css?v=35">
-  <link rel="stylesheet" href="css/mobile.css?v=35">
+  <link rel="stylesheet" href="css/app.css?v=36">
+  <link rel="stylesheet" href="css/components.css?v=36">
+  <link rel="stylesheet" href="css/mobile.css?v=36">
 </head>
 <body class="theme-dark">
   <div id="app-root">
@@ -264,6 +264,17 @@
             </label>
 
             <div class="sandwich-divider"></div>
+            <div class="sandwich-section-title">🗂 სამუშაო სივრცეები</div>
+            <button id="btn-sandwich-save-ws" class="sandwich-item" title="მიმდინარე განლაგების შენახვა workspace-ად" onclick="window.app.promptSaveNewWorkspace()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+              <span>workspace-ის შენახვა</span>
+            </button>
+            <button id="btn-sandwich-manage-ws" class="sandwich-item" title="არსებული workspace-ების მართვა" onclick="window.app.openWorkspaceModal()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span>workspace-ების მართვა</span>
+            </button>
+
+            <div class="sandwich-divider"></div>
             <div class="sandwich-section-title">⚡ სისტემური მართვა</div>
             <button id="btn-refresh-all" class="sandwich-item" title="ყველა ჩარტის განახლება (Refresh All - R)" onclick="window.chartManager.refreshAllCharts()">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
@@ -430,7 +441,7 @@
 
       <!-- Row 2: Quick Timeframes & Mobile Action Shortcuts -->
       <div class="mob-bar-row-actions">
-        <div class="mob-tf-chips" id="mob-tf-chips">
+        <div class="mob-tf-chips" id="mob-tf-chips" title="ტაიმფრეიმი: მოქმედებს მხოლოდ აქტიურ ჩარტზე">
           <button class="mob-tf-chip active" data-tf="1m">1m</button>
           <button class="mob-tf-chip" data-tf="5m">5m</button>
           <button class="mob-tf-chip" data-tf="15m">15m</button>
@@ -816,17 +827,17 @@
   <div id="toast-container" class="toast-container"></div>
 
   <!-- JavaScript Scripts (Local & Offline Ready) -->
-  <script src="js/vendor/lightweight-charts.standalone.production.js?v=35"></script>
-  <script src="js/storage.js?v=35"></script>
-  <script src="js/data-feed.js?v=35"></script>
-  <script src="js/indicators.js?v=35"></script>
-  <script src="js/pine-engine.js?v=35"></script>
-  <script src="js/confluence-radar.js?v=35"></script>
-  <script src="js/alerts.js?v=35"></script>
-  <script src="js/dual-screen.js?v=35"></script>
-  <script src="js/drawing-engine.js?v=35"></script>
-  <script src="js/chart-manager.js?v=35"></script>
-  <script src="js/app.js?v=35"></script>
-  <script src="js/mobile.js?v=35"></script>
+  <script src="js/vendor/lightweight-charts.standalone.production.js?v=36"></script>
+  <script src="js/storage.js?v=36"></script>
+  <script src="js/data-feed.js?v=36"></script>
+  <script src="js/indicators.js?v=36"></script>
+  <script src="js/pine-engine.js?v=36"></script>
+  <script src="js/confluence-radar.js?v=36"></script>
+  <script src="js/alerts.js?v=36"></script>
+  <script src="js/dual-screen.js?v=36"></script>
+  <script src="js/drawing-engine.js?v=36"></script>
+  <script src="js/chart-manager.js?v=36"></script>
+  <script src="js/app.js?v=36"></script>
+  <script src="js/mobile.js?v=36"></script>
 </body>
 </html>

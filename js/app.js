@@ -19,7 +19,7 @@ class AppController {
 
     // 1. Register PWA Service Worker (cache lifecycle managed in sw.js)
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=35').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=36').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
@@ -222,6 +222,15 @@ class AppController {
 
     this.renderWorkspaceSelect();
     await window.chartManager.initLayout(startupConfig);
+
+    // mobile.js runs on the same DOMContentLoaded event, but chartManager is still
+    // empty at that moment, so the restored desktop layout would win. Re-apply the
+    // mobile layout after the grid really exists.
+    if (window.mobileManager && typeof window.mobileManager.checkMobile === 'function') {
+      if (window.mobileManager.checkMobile()) {
+        window.mobileManager.enableMobileMode();
+      }
+    }
 
     // Synchronize grid layout navbar buttons with active layout
     document.querySelectorAll('.btn-grid-layout').forEach((b) => {
