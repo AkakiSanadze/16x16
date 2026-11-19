@@ -59,6 +59,17 @@ const BTC_GENESIS_MONTHLY = [
  * Multiplexed WebSockets + CORS-friendly REST Kline History.
  * 100% Free, zero server, direct browser-to-exchange connection.
  */
+/**
+ * fetch() with a hard timeout. A stalled socket used to leave a chart's loader
+ * spinning forever and made "Refresh All" (Promise.all) never resolve.
+ */
+const FETCH_TIMEOUT_MS = 15000;
+function fetchT(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
 class DataFeedManager {
   constructor() {
     this.subscribers = new Map(); // key: `${exchange}_${marketType}_${symbol}_${interval}` -> Set of callbacks
@@ -105,7 +116,7 @@ class DataFeedManager {
       return map[interval] || '86400';
     } else if (exchange === 'gateio') {
       const map = {
-        '10s': '10s', '1m': '1m', '3m': '5m', '5m': '5m',
+        '1s': '10s', '10s': '10s', '1m': '1m', '3m': '5m', '5m': '5m',
         '15m': '15m', '30m': '30m', '1h': '1h', '2h': '1h',
         '4h': '4h', '6h': '4h', '8h': '8h', '12h': '8h',
         '1d': '1d', '3d': '1d', '5d': '1d',
@@ -271,7 +282,7 @@ class DataFeedManager {
         let end = null;
         for (let i = 0; i < 7; i++) {
           const url = `https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=86400&limit=1000${end ? `&end=${end}` : ''}`;
-          const res = await fetch(url);
+          const res = await fetchT(url);
           if (!res.ok) break;
           const json = await res.json();
           const ohlc = json.data?.ohlc || [];
@@ -336,7 +347,7 @@ class DataFeedManager {
         let result = [];
         if (['1M', '3M', '6M', '1Y', '12M'].includes(interval)) {
           const url = 'https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=30d&limit=1000';
-          const res = await fetch(url);
+          const res = await fetchT(url);
           if (!res.ok) throw new Error(`Gate.io monthly error: ${res.status}`);
           const data = await res.json();
           const gateMonthly = data.map((item) => ({
@@ -362,7 +373,7 @@ class DataFeedManager {
           }
         } else if (interval === '1w' || interval === '2w') {
           const url = 'https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=7d&limit=1000';
-          const res = await fetch(url);
+          const res = await fetchT(url);
           if (!res.ok) throw new Error(`Gate.io weekly error: ${res.status}`);
           const data = await res.json();
           const gateWeekly = data.map((item) => ({
@@ -387,7 +398,7 @@ class DataFeedManager {
         } else if (['1d', '3d', '5d'].includes(interval)) {
           let allDaily = [];
           try {
-            const res1 = await fetch('https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=1d&limit=1000');
+            const res1 = await fetchT('https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=1d&limit=1000');
             if (res1.ok) {
               const data1 = await res1.json();
               allDaily = [...data1];
@@ -395,7 +406,7 @@ class DataFeedManager {
               let page = 0;
               while (earliest > 1500000000 && page < 5) {
                 page++;
-                const resNext = await fetch(`https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=1d&limit=1000&to=${earliest - 1}`);
+                const resNext = await fetchT(`https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=1d&limit=1000&to=${earliest - 1}`);
                 if (!resNext.ok) break;
                 const dataNext = await resNext.json();
                 if (!Array.isArray(dataNext) || dataNext.length === 0) break;
@@ -456,7 +467,7 @@ class DataFeedManager {
         } else {
           const gateInterval = this.getExchangeInterval('gateio', interval);
           const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=${gateInterval}&limit=${Math.min(limit, 1000)}`;
-          const res = await fetch(url);
+          const res = await fetchT(url);
           if (!res.ok) throw new Error(`Gate.io error: ${res.status}`);
           const data = await res.json();
           result = data.map((item) => ({
@@ -534,11 +545,11 @@ class DataFeedManager {
         const actualInterval = (isFutures && exInterval === '1s') ? '1m' : exInterval;
         const url = `${baseUrl}?symbol=${sym}&interval=${actualInterval}&limit=${limit}`;
 
-        const res = await fetch(url);
+        const res = await fetchT(url);
         if (!res.ok) {
           // If Binance fails (e.g. Bybit-only coin), try Bybit as secondary
           const bybitInterval = this.getExchangeInterval('bybit', interval);
-          const bybitRes = await fetch(`https://api.bybit.com/v5/market/kline?category=spot&symbol=${sym}&interval=${bybitInterval}&limit=${Math.min(limit, 200)}`);
+          const bybitRes = await fetchT(`https://api.bybit.com/v5/market/kline?category=spot&symbol=${sym}&interval=${bybitInterval}&limit=${Math.min(limit, 200)}`);
           if (bybitRes.ok) {
             const bybitJson = await bybitRes.json();
             if (bybitJson.retCode === 0 && bybitJson.result && bybitJson.result.list && bybitJson.result.list.length > 0) {
@@ -586,7 +597,7 @@ class DataFeedManager {
         const category = marketType === 'futures' ? 'linear' : 'spot';
         const url = `https://api.bybit.com/v5/market/kline?category=${category}&symbol=${sym}&interval=${exInterval}&limit=${Math.min(limit, 200)}`;
 
-        const res = await fetch(url);
+        const res = await fetchT(url);
         if (!res.ok) throw new Error(`Bybit error: ${res.status} ${res.statusText}`);
         const json = await res.json();
 
@@ -615,7 +626,7 @@ class DataFeedManager {
       } else if (activeExchange === 'bitstamp') {
         const step = this.getExchangeInterval('bitstamp', interval);
         const url = `https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=${step}&limit=${Math.min(limit, 1000)}`;
-        const res = await fetch(url);
+        const res = await fetchT(url);
         if (!res.ok) throw new Error(`Bitstamp error: ${res.status} ${res.statusText}`);
         const json = await res.json();
         const ohlc = json.data?.ohlc || [];
@@ -664,7 +675,7 @@ class DataFeedManager {
     const promise = (async () => {
       try {
         const url = `https://api.geckoterminal.com/api/v2/networks/base/pools/${pool}/ohlcv/${timeframe}?aggregate=${aggregate}&limit=1000${beforeTimestamp ? `&before_timestamp=${beforeTimestamp}` : ''}`;
-        const res = await fetch(url, { headers: { Accept: 'application/json' } });
+        const res = await fetchT(url, { headers: { Accept: 'application/json' } });
         if (!res.ok) {
           throw new Error(`GeckoTerminal HTTP ${res.status}`);
         }
@@ -847,7 +858,7 @@ class DataFeedManager {
     // Fallback: Fetch live USD price from DexScreener
     let livePrice = 1910.0;
     try {
-      const dsRes = await fetch(`https://api.dexscreener.com/latest/dex/pairs/base/${diemUsdcPool}`);
+      const dsRes = await fetchT(`https://api.dexscreener.com/latest/dex/pairs/base/${diemUsdcPool}`);
       if (dsRes.ok) {
         const dsJson = await dsRes.json();
         const p = parseFloat(dsJson?.pair?.priceUsd || dsJson?.pairs?.[0]?.priceUsd);
@@ -855,7 +866,7 @@ class DataFeedManager {
       }
     } catch (e) {
       try {
-        const dsRes2 = await fetch(`https://api.dexscreener.com/latest/dex/pairs/base/${vvvDiemPool}`);
+        const dsRes2 = await fetchT(`https://api.dexscreener.com/latest/dex/pairs/base/${vvvDiemPool}`);
         if (dsRes2.ok) {
           const dsJson2 = await dsRes2.json();
           const p2 = parseFloat(dsJson2?.pair?.priceUsd || dsJson2?.pairs?.[0]?.priceUsd);
@@ -889,7 +900,7 @@ class DataFeedManager {
 
     const poll = async () => {
       try {
-        const res = await fetch(`https://api.dexscreener.com/latest/dex/pairs/base/${diemUsdcPool}`);
+        const res = await fetchT(`https://api.dexscreener.com/latest/dex/pairs/base/${diemUsdcPool}`);
         if (res.ok) {
           const json = await res.json();
           const p = parseFloat(json?.pair?.priceUsd || json?.pairs?.[0]?.priceUsd);
@@ -897,7 +908,7 @@ class DataFeedManager {
         }
       } catch (e) {
         try {
-          const res2 = await fetch(`https://api.dexscreener.com/latest/dex/pairs/base/${vvvDiemPool}`);
+          const res2 = await fetchT(`https://api.dexscreener.com/latest/dex/pairs/base/${vvvDiemPool}`);
           if (res2.ok) {
             const json2 = await res2.json();
             const p2 = parseFloat(json2?.pair?.priceUsd || json2?.pairs?.[0]?.priceUsd);

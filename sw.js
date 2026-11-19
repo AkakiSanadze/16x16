@@ -1,5 +1,5 @@
 // 16x16 Multi-Chart Service Worker
-const CACHE_NAME = 'multi-chart-16x16-v34';
+const CACHE_NAME = 'multi-chart-16x16-v35';
 const ASSETS_TO_CACHE = [
   './',
   './favicon.ico',
@@ -33,9 +33,14 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(ASSETS_TO_CACHE).catch((err) => {
-        console.warn('[SW] Cache addAll warning:', err);
-      });
+      // Cache each asset independently: one 404 must not leave the whole cache empty.
+      return Promise.all(
+        ASSETS_TO_CACHE.map((url) =>
+          cache.add(url).catch((err) => {
+            console.warn('[SW] Skipping asset that failed to cache:', url, err);
+          })
+        )
+      );
     })
   );
 });
@@ -82,9 +87,16 @@ self.addEventListener('fetch', (event) => {
         }
         return networkResponse;
       })
-      .catch(() => {
-        // Fallback to cache when offline
-        return caches.match(event.request, { ignoreSearch: true });
-      })
+      .catch(() =>
+        // Offline: serve the cached copy; navigations fall back to the app shell
+        // instead of resolving to undefined (which white-screens the app).
+        caches.match(event.request, { ignoreSearch: true }).then((cached) => {
+          if (cached) return cached;
+          if (event.request.mode === 'navigate') {
+            return caches.match('./index.html', { ignoreSearch: true });
+          }
+          return new Response('', { status: 504, statusText: 'Offline' });
+        })
+      )
   );
 });

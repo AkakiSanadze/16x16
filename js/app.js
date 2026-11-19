@@ -9,7 +9,7 @@ class AppController {
     this.targetChartForSearch = 0;
     this.targetChartForIndicators = 0;
     this.isZenMode = false;
-    this.watchlistApplyMode = localStorage.getItem('mc16_wl_mode') || 'active';
+    this.watchlistApplyMode = localStorage.getItem('16x16_wl_mode') || localStorage.getItem('mc16_wl_mode') || 'active';
     this.currentThemePreference = localStorage.getItem('16x16_theme_preference') || 'system';
     this.currentCandlePalette = localStorage.getItem('16x16_candle_palette') || 'classic';
   }
@@ -19,7 +19,7 @@ class AppController {
 
     // 1. Register PWA Service Worker (cache lifecycle managed in sw.js)
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=34').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=35').then((reg) => {
         console.log('[PWA] Service Worker registered with scope:', reg.scope);
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
@@ -203,6 +203,10 @@ class AppController {
           localStorage.removeItem('16x16_active_session');
           startupConfig = this.currentWorkspace;
         } else if (session && session.activeWorkspaceId === this.currentWorkspace.id && Array.isArray(session.charts) && session.charts.length > 0) {
+          const isDesktopViewport = window.innerWidth > 768 && !(window.innerHeight <= 520 && window.innerWidth <= 950);
+          if (session.layout === '1x1' && isDesktopViewport) {
+            session.layout = '2x4';
+          }
           if (session.activeWorkspaceId === 'btc-big-tf' && session.layout === '4x4') {
             session.layout = '2x4';
             try {
@@ -1160,7 +1164,7 @@ class AppController {
     if (btnModeSingle) {
       btnModeSingle.addEventListener('click', () => {
         this.watchlistApplyMode = 'active';
-        localStorage.setItem('mc16_wl_mode', 'active');
+        localStorage.setItem('16x16_wl_mode', 'active');
         updateModeUI();
         this.showToast('Watchlist', 'რეჟიმი: დაჭერით მხოლოდ 1 (აქტიურ) ჩარტზე გადართვა', 'info');
       });
@@ -1169,7 +1173,7 @@ class AppController {
     if (btnModeAll) {
       btnModeAll.addEventListener('click', () => {
         this.watchlistApplyMode = 'all';
-        localStorage.setItem('mc16_wl_mode', 'all');
+        localStorage.setItem('16x16_wl_mode', 'all');
         updateModeUI();
         this.showToast('Watchlist', 'რეჟიმი: დაჭერით ყველა 16 ჩარტზე ერთდროულად გადართვა', 'info');
       });
@@ -1814,9 +1818,16 @@ class AppController {
       chartConfigs.push(copy);
     });
 
+    // Mobile mode forces the grid to 1x1. Persisting that would leave a desktop
+    // boot showing 1 of 16 cells, so store the desktop layout instead.
+    const isMobileNow = Boolean(window.mobileManager && window.mobileManager.isMobile);
+    const layoutToSave = isMobileNow
+      ? (window.mobileManager.prevDesktopLayout || '2x4')
+      : window.chartManager.activeLayout;
+
     const sessionState = {
       activeWorkspaceId: this.currentWorkspace.id,
-      layout: window.chartManager.activeLayout,
+      layout: layoutToSave,
       crosshairSync: window.chartManager.crosshairSync,
       charts: chartConfigs,
       updatedAt: Date.now()

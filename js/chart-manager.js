@@ -1383,8 +1383,10 @@ class ChartManager {
       this.applyDataToChart(wrapper, wrapper.candles, false);
     });
 
-    // Update global buttons in top nav if present
-    const globalBtn = document.getElementById(`btn-toggle-global-${indId}`);
+    // Update global buttons in top nav if present.
+    // Note: the navbar id for volume is 'btn-toggle-global-vol', not '...-volume'.
+    const globalBtnId = indId === 'volume' ? 'btn-toggle-global-vol' : `btn-toggle-global-${indId}`;
+    const globalBtn = document.getElementById(globalBtnId);
     if (globalBtn) globalBtn.classList.toggle('active', targetState);
 
     // Broadcast to secondary dual-screen window
@@ -2595,7 +2597,11 @@ class ChartManager {
   }
 
   reflowAllCharts() {
+    // A ResizeObserver can fire many times per frame; queue at most one reflow.
+    if (this._reflowQueued) return;
+    this._reflowQueued = true;
     requestAnimationFrame(() => {
+      this._reflowQueued = false;
       this.charts.forEach((wrapper, id) => {
         const cell = document.getElementById(`chart-cell-${id}`);
         if (!cell || cell.style.display === 'none') return;
