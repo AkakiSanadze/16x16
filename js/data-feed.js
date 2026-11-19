@@ -64,10 +64,30 @@ const BTC_GENESIS_MONTHLY = [
  * spinning forever and made "Refresh All" (Promise.all) never resolve.
  */
 const FETCH_TIMEOUT_MS = 15000;
-function fetchT(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+
+/** One retry on rate limits / transient 5xx / network blips, never on 4xx. */
+async function fetchT(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS, attempts = 2) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { ...options, signal: controller.signal });
+      if (attempt < attempts - 1 && (res.status === 429 || res.status >= 500)) {
+        lastErr = new Error(`HTTP ${res.status}`);
+        await new Promise((r) => setTimeout(r, 500));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt === attempts - 1) throw err;
+      await new Promise((r) => setTimeout(r, 500));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr || new Error('fetch failed');
 }
 
 class DataFeedManager {
@@ -84,6 +104,7 @@ class DataFeedManager {
     this.gateioInFlight = new Map(); // interval -> Promise
     this.bitstampDailyCache = null; // { time, data }
     this.bitstampInFlight = null; // Promise
+    this.lastError = null; // { message, at, symbol, interval, exchange } — last failed load
   }
 
   /**
@@ -649,8 +670,10 @@ class DataFeedManager {
       }
     } catch (err) {
       console.warn(`[DataFeed] Error fetching klines for ${exchange} ${sym} ${interval}:`, err);
-      // Fallback: return mock candles if network or CORS is temporarily blocked
-      return this.generateFallbackKlines(interval, limit, null, sym);
+      // Never fabricate OHLCV: a generated random walk makes an outage look like a
+      // real price move. Return nothing and let the chart show its "no data" state.
+      this.lastError = { message: err.message || String(err), at: Date.now(), symbol: sym, interval, exchange };
+      return [];
     }
   }
 
@@ -740,7 +763,7 @@ class DataFeedManager {
         const seen = new Set();
         const cleanDayBars = [];
         parsedBars.sort((a, b) => a.time - b.time).forEach(b => {
-          if (!seen.has(b.time) && !isNaN(b.time) && b.time > 0 && b.close > 10) {
+          if (!seen.has(b.time) && !isNaN(b.time) && b.time > 0 && b.close > 0) {
             seen.add(b.time);
             cleanDayBars.push({
               time: b.time,
@@ -807,7 +830,7 @@ class DataFeedManager {
           const seen = new Set();
           let cleanBars = [];
           validBars.sort((a, b) => a.time - b.time).forEach(b => {
-            if (!seen.has(b.time) && !isNaN(b.time) && b.time > 0 && b.close > 10) {
+            if (!seen.has(b.time) && !isNaN(b.time) && b.time > 0 && b.close > 0) {
               seen.add(b.time);
               cleanBars.push(b);
             }
@@ -855,14 +878,14 @@ class DataFeedManager {
       console.warn('[DataFeed] GeckoTerminal DIEM fetch error:', e.message);
     }
 
-    // Fallback: Fetch live USD price from DexScreener
-    let livePrice = 1910.0;
+    // Last resort: a real live USD quote from DexScreener (null when unavailable).
+    let livePrice = null;
     try {
       const dsRes = await fetchT(`https://api.dexscreener.com/latest/dex/pairs/base/${diemUsdcPool}`);
       if (dsRes.ok) {
         const dsJson = await dsRes.json();
         const p = parseFloat(dsJson?.pair?.priceUsd || dsJson?.pairs?.[0]?.priceUsd);
-        if (p && !isNaN(p) && p > 100) livePrice = p;
+        if (Number.isFinite(p) && p > 0) livePrice = p;
       }
     } catch (e) {
       try {
@@ -870,7 +893,7 @@ class DataFeedManager {
         if (dsRes2.ok) {
           const dsJson2 = await dsRes2.json();
           const p2 = parseFloat(dsJson2?.pair?.priceUsd || dsJson2?.pairs?.[0]?.priceUsd);
-          if (p2 && !isNaN(p2) && p2 > 100) livePrice = p2;
+          if (Number.isFinite(p2) && p2 > 0) livePrice = p2;
         }
       } catch (e2) {}
     }
@@ -879,7 +902,8 @@ class DataFeedManager {
     if (['1M', '3M', '6M', '1Y', '12M'].includes(interval)) {
       const monthlyBars = DIEM_MONTHLY_HISTORY.map(b => ({ ...b }));
       const last = monthlyBars[monthlyBars.length - 1];
-      if (last) {
+      // Only extend the last monthly bar when a real quote was actually observed.
+      if (last && livePrice) {
         last.close = livePrice;
         last.high = Math.max(last.high, livePrice);
         last.low = Math.min(last.low, livePrice);
@@ -889,124 +913,58 @@ class DataFeedManager {
       return DataFeedManager.aggregateKlines(monthlyBars, interval);
     }
 
-    // Intraday fallback
-    return this.generateFallbackKlines(interval, Math.min(limit, 200), livePrice);
+    // No real intraday series available: return nothing rather than invent bars.
+    this.lastError = { message: 'DIEM intraday data unavailable', at: Date.now(), symbol: 'DIEM' };
+    return [];
   }
 
   subscribeDiem(interval, callback) {
     const diemUsdcPool = '0xbc3231036ee1eca03e5f67fecedc640d21610823';
     const vvvDiemPool = '0x01271A205e3F37cbfC9B353170D726060E193C0D';
-    let lastPrice = 1910.0;
+    // The live bar is built ONLY from prices actually observed during the bucket.
+    let bucket = null;
 
-    const poll = async () => {
-      try {
-        const res = await fetchT(`https://api.dexscreener.com/latest/dex/pairs/base/${diemUsdcPool}`);
-        if (res.ok) {
+    const readPrice = async () => {
+      for (const pool of [diemUsdcPool, vvvDiemPool]) {
+        try {
+          const res = await fetchT(`https://api.dexscreener.com/latest/dex/pairs/base/${pool}`);
+          if (!res.ok) continue;
           const json = await res.json();
           const p = parseFloat(json?.pair?.priceUsd || json?.pairs?.[0]?.priceUsd);
-          if (p && !isNaN(p) && p > 100) lastPrice = p;
+          if (Number.isFinite(p) && p > 0) return p;
+        } catch (e) {
+          // try the next pool
         }
-      } catch (e) {
-        try {
-          const res2 = await fetchT(`https://api.dexscreener.com/latest/dex/pairs/base/${vvvDiemPool}`);
-          if (res2.ok) {
-            const json2 = await res2.json();
-            const p2 = parseFloat(json2?.pair?.priceUsd || json2?.pairs?.[0]?.priceUsd);
-            if (p2 && !isNaN(p2) && p2 > 100) lastPrice = p2;
-          }
-        } catch (e2) {}
+      }
+      return null;
+    };
+
+    const poll = async () => {
+      const price = await readPrice();
+      // No quote this tick: emit nothing at all (no invented wick, no fake volume).
+      if (price === null) return;
+
+      const bucketTime = DataFeedManager.getBucketTime(Math.floor(Date.now() / 1000), interval);
+      if (!bucket || bucket.time !== bucketTime) {
+        bucket = { time: bucketTime, open: price, high: price, low: price, close: price };
+      } else {
+        bucket.high = Math.max(bucket.high, price);
+        bucket.low = Math.min(bucket.low, price);
+        bucket.close = price;
       }
 
-      const now = Math.floor(Date.now() / 1000);
-      const bucketTime = DataFeedManager.getBucketTime(now, interval);
       callback({
-        time: bucketTime,
-        open: lastPrice,
-        high: lastPrice * (1 + (Math.random() * 0.0005)),
-        low: lastPrice * (1 - (Math.random() * 0.0005)),
-        close: lastPrice,
-        volume: Math.random() * 5 + 0.5,
-        isSynthetic: true,
-        color: '#089981'
+        ...bucket,
+        volume: null,             // DexScreener exposes no traded volume for the pair
+        volumeUnavailable: true,
+        isSynthetic: true,        // keeps DIEM excluded from trade alerts, as before
+        color: bucket.close >= bucket.open ? '#089981' : '#f23645'
       });
     };
 
     poll();
     const timer = setInterval(poll, 4000);
     return () => clearInterval(timer);
-  }
-
-  /**
-   * Get known reasonable price for any symbol to prevent fallback distortions
-   */
-  getKnownPrice(symbol) {
-    const sym = (symbol || '').toUpperCase().replace('/', '');
-    const known = {
-      'BTC_USDT': 81850, 'BTCUSD': 81640, 'BTCUSDT': 81650, 'BTC': 81650,
-      'ETHUSDT': 3480, 'ETH': 3480,
-      'SOLUSDT': 158.4, 'SOL': 158.4,
-      'BNBUSDT': 585.1, 'BNB': 585.1,
-      'XRPUSDT': 0.612, 'XRP': 0.612,
-      'DOGEUSDT': 0.128, 'DOGE': 0.128,
-      'ADAUSDT': 0.2252, 'ADAUSDC': 0.2249, 'ADA': 0.2252,
-      'TRXUSDT': 0.3308, 'TRXUSDC': 0.3304, 'TRX': 0.3308,
-      'LTCUSDT': 61.59, 'LTCUSDC': 61.52, 'LTC': 61.59,
-      'ZECUSDT': 1268.99, 'ZECUSDC': 1268.57, 'ZEC': 1268.99,
-      'DOTUSDT': 1.154, 'DOTUSDC': 1.153, 'DOT': 1.154,
-      'XLMUSDT': 0.185, 'XLMUSDC': 0.185, 'XLM': 0.185,
-      'PAXGUSDT': 4165.8, 'PAXG': 4165.8,
-      'LINKUSDT': 12.8, 'LINK': 12.8,
-      'SUIUSDT': 1.74, 'SUI': 1.74,
-      'VVVUSDT': 27.85, 'VVV': 27.85,
-      'DIEMUSDT': 1959.3, 'DIEM': 1959.3,
-      'ATOMUSDT': 1.758, 'ATOM': 1.758,
-      'NEARUSDT': 5.2, 'NEAR': 5.2,
-      'DOTUSDT': 4.15, 'DOT': 4.15,
-      'TONUSDT': 5.65, 'TON': 5.65,
-      'SHIBUSDT': 0.0000185, 'SHIB': 0.0000185,
-      'NIGHTUSDT': 0.02598, 'NIGHT': 0.02598
-    };
-    if (known[sym]) return known[sym];
-
-    if (window.chartManager) {
-      for (const w of window.chartManager.charts.values()) {
-        if (w.config && w.config.symbol === sym && w.candles && w.candles.length > 0) {
-          const c = w.candles[w.candles.length - 1].close;
-          if (c && !isNaN(c) && c > 0) return c;
-        }
-      }
-    }
-    return 100;
-  }
-
-  generateFallbackKlines(interval, limit, basePrice = null, symbol = null) {
-    const candles = [];
-    let price = (basePrice && !isNaN(basePrice) && basePrice > 0) ? basePrice : this.getKnownPrice(symbol);
-    const nowSec = Math.floor(Date.now() / 1000);
-    const stepSec = DataFeedManager.intervalToSeconds(interval);
-    const volatility = price * 0.003;
-
-    for (let i = limit; i > 0; i--) {
-      const time = nowSec - (i * stepSec);
-      const delta = (Math.random() - 0.49) * volatility;
-      const open = price;
-      const close = price + delta;
-      const high = Math.max(open, close) + Math.random() * (volatility * 0.5);
-      const low = Math.min(open, close) - Math.random() * (volatility * 0.5);
-      const volume = Math.random() * 15 + 2;
-      price = close;
-      candles.push({
-        time,
-        open,
-        high,
-        low,
-        close,
-        volume,
-        isFallback: true,
-        color: close >= open ? '#089981' : '#f23645'
-      });
-    }
-    return candles;
   }
 
   /**

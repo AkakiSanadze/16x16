@@ -933,12 +933,16 @@ class VolumeProfileEngine {
       const c = candles[i];
       if (c.low < minPrice) minPrice = c.low;
       if (c.high > maxPrice) maxPrice = c.high;
-      totalVolume += (c.volume || 1);
+      totalVolume += (c.volume > 0 ? c.volume : 0);
     }
 
     if (!isFinite(minPrice) || !isFinite(maxPrice) || maxPrice <= minPrice) {
       return null;
     }
+
+    // Without real volume there is nothing to profile — inventing 1 unit per bar
+    // draws a plausible-looking but meaningless shape.
+    if (totalVolume <= 0) return null;
 
     const priceRange = maxPrice - minPrice;
     const binSize = priceRange / rowCount;
@@ -964,7 +968,8 @@ class VolumeProfileEngine {
     // Distribute candle volumes into price bins
     for (let i = 0; i < candles.length; i++) {
       const c = candles[i];
-      const vol = (c.volume !== undefined && c.volume > 0) ? c.volume : 1;
+      const vol = (c.volume !== undefined && c.volume > 0) ? c.volume : 0;
+      if (vol === 0) continue;
       const range = c.high - c.low;
 
       // Estimate Buy vs Sell volume using close position in candle

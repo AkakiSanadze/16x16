@@ -1485,13 +1485,39 @@ class ChartManager {
 
       if (reqToken !== wrapper._loadToken || wrapper.destroyed) return;
 
-      wrapper.candles = klines;
-      const isFallback = Boolean(klines && klines.length > 0 && klines[0].isFallback);
+      const hasData = Array.isArray(klines) && klines.length > 0;
+      // An empty result means the exchange could not be reached. Keep whatever real
+      // candles are already on screen and show an explicit "no data" state instead
+      // of drawing synthesised prices.
+      if (hasData) {
+        wrapper.candles = klines;
+      }
+
       const offlineBadge = document.getElementById(`offline-badge-${id}`);
       if (offlineBadge) {
-        offlineBadge.style.display = isFallback ? 'inline-block' : 'none';
+        offlineBadge.style.display = hasData ? 'none' : 'inline-block';
+        offlineBadge.textContent = hasData ? 'OFFLINE' : 'NO DATA';
+        offlineBadge.style.cursor = hasData ? 'default' : 'pointer';
+        offlineBadge.title = hasData
+          ? 'ქსელის შეფერხება: სათადარიგო ოფლაინ მონაცემები'
+          : 'მონაცემები მიუწვდომელია — დაჭირე ხელახლა ჩასატვირთად';
+        offlineBadge.onclick = hasData
+          ? null
+          : (ev) => {
+              if (ev) ev.stopPropagation();
+              this.loadChartData(wrapper);
+            };
       }
-      this.applyDataToChart(wrapper, klines, true);
+
+      if (hasData) {
+        this.applyDataToChart(wrapper, klines, true);
+      } else if (window.app && window.app.showToast) {
+        window.app.showToast(
+          'მონაცემები მიუწვდომელია',
+          `${config.symbol} · ${config.interval} — ბირჟა არ პასუხობს. სცადე ხელახლა.`,
+          'error'
+        );
+      }
 
       if (wrapper.unsubscribeWs) {
         wrapper.unsubscribeWs();

@@ -427,6 +427,10 @@
   border-left-color: #FFD600;
 }
 
+.toast.toast-error {
+  border-left-color: var(--color-down, #f23645);
+}
+
 .toast.toast-success {
   border-left-color: var(--color-up);
 }
