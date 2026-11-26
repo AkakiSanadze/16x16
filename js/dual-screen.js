@@ -13,7 +13,9 @@ class DualScreenManager {
     // Detect screen role and configuration from URL params
     const params = new URLSearchParams(window.location.search);
     this.screenRole = params.get('screen') || 'primary'; // 'primary' | 'secondary'
-    this.soloId = params.get('solo') !== null ? parseInt(params.get('solo'), 10) : null;
+    const rawSolo = params.get('solo');
+    const parsedSolo = rawSolo !== null ? parseInt(rawSolo, 10) : null;
+    this.soloId = Number.isInteger(parsedSolo) && parsedSolo >= 0 && parsedSolo <= 15 ? parsedSolo : null;
     this.mode = params.get('mode') || 'split_8_8'; // 'split_8_8' | 'independent'
 
     this.isSecondary = this.screenRole === 'secondary';
@@ -21,9 +23,13 @@ class DualScreenManager {
     this.isDualActive = false;
     this.secondaryWindow = null;
     this.peerLastSeen = 0;
+    this._heartbeatTimer = null;
+    this._suppressDisconnectToast = false;
 
     this.initBroadcastListeners();
-    this.initHeartbeat();
+    if (this.isSecondary) {
+      this.startHeartbeat();
+    }
   }
 
   /**
@@ -108,7 +114,7 @@ class DualScreenManager {
 
         case 'REFRESH_ALL':
           if (window.chartManager) {
-            window.chartManager.refreshAllCharts();
+            window.chartManager.refreshAllCharts(false);
           }
           break;
 
@@ -120,6 +126,8 @@ class DualScreenManager {
 
         case 'SECONDARY_CONNECTED':
           this.isDualActive = true;
+          this.peerLastSeen = Date.now();
+          this.startHeartbeat();
           this.updateUI();
           if (window.drawingEngine && !this.isSecondary) {
             window.drawingEngine.broadcastDrawingUpdate();
@@ -131,11 +139,12 @@ class DualScreenManager {
 
         case 'SECONDARY_DISCONNECTED':
           this.isDualActive = false;
+          this.stopHeartbeat();
           this.updateUI();
           if (!this.isSecondary && window.chartManager) {
             // Restore primary window to full 16 charts
             window.chartManager.setScreenMode('all', '4x4');
-            if (window.showToast) {
+            if (window.showToast && !this._suppressDisconnectToast) {
               window.showToast('2 ეკრანი', 'მეორე ეკრანი დაიხურა — 16-ვე ჩარტი გაერთიანდა ერთ ეკრანზე', 'info');
             }
           }
@@ -167,19 +176,30 @@ class DualScreenManager {
   }
 
   /**
-   * Heartbeat to verify peer presence
+   * Heartbeat to verify peer presence (runs only while dual-screen session is active)
    */
-  initHeartbeat() {
-    setInterval(() => {
-      if (this.isDualActive || this.isSecondary) {
-        this.broadcast({ type: 'PING' });
-        // If peer hasn't responded in 10s and not secondary
-        if (!this.isSecondary && this.isDualActive && Date.now() - this.peerLastSeen > 12000) {
-          this.isDualActive = false;
-          this.updateUI();
-        }
+  startHeartbeat() {
+    if (this._heartbeatTimer) return;
+    this.peerLastSeen = Date.now();
+    this._heartbeatTimer = setInterval(() => {
+      if (!this.isDualActive && !this.isSecondary) {
+        this.stopHeartbeat();
+        return;
+      }
+      this.broadcast({ type: 'PING' });
+      if (!this.isSecondary && this.isDualActive && Date.now() - this.peerLastSeen > 12000) {
+        this.isDualActive = false;
+        this.stopHeartbeat();
+        this.updateUI();
       }
     }, 4000);
+  }
+
+  stopHeartbeat() {
+    if (this._heartbeatTimer) {
+      clearInterval(this._heartbeatTimer);
+      this._heartbeatTimer = null;
+    }
   }
 
   /**
@@ -248,6 +268,7 @@ class DualScreenManager {
     }
 
     this.isDualActive = true;
+    this.startHeartbeat();
     this.updateUI();
     this.closeModal();
 
@@ -265,11 +286,21 @@ class DualScreenManager {
    */
   popOutChart(chartId) {
     const winUrl = `./?solo=${chartId}`;
-    window.open(
+    const pop = window.open(
       winUrl,
       `MultiChart_Solo_${chartId}`,
       'width=1000,height=750,menubar=no,toolbar=no,location=no,status=no'
     );
+    if (!pop) {
+      if (window.showToast) {
+        window.showToast(
+          'Popup დაიბლოკა ⚠️',
+          'გთხოვთ ბრაუზერში დაუშვათ Pop-up ფანჯრები ცალკე ჩარტის გასახსნელად.',
+          'error'
+        );
+      }
+      return;
+    }
     if (window.showToast) {
       window.showToast('Pop-out ჩარტი', `ჩარტი #${chartId + 1} გატანილია ცალკე ფანჯარაში`, 'info');
     }
@@ -279,6 +310,9 @@ class DualScreenManager {
    * Disable Dual Screen and combine back to single screen
    */
   disableDualScreen() {
+    this._suppressDisconnectToast = true;
+    setTimeout(() => { this._suppressDisconnectToast = false; }, 1000);
+    this.stopHeartbeat();
     this.broadcast({ type: 'CLOSE_SECONDARY' });
     if (this.secondaryWindow && !this.secondaryWindow.closed) {
       try { this.secondaryWindow.close(); } catch (e) {}

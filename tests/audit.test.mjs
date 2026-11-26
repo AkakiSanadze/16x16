@@ -462,3 +462,79 @@ test('Suite E (DrawingEngine): hexToRgba, createAlertFromSelected TDZ safety, an
   de.onPointerMove(mockWrapper, { clientX: 100, clientY: 300 - 112 });
   assert.equal(ch.channelOffsetPrice, 12);
 });
+
+test('Suite E (ConfluenceRadar & AlertsManager): visible-only scan, recency window, price fmt & alert validation', () => {
+  // 1. AlertsManager validation
+  const alertCtx = createMockContext({ Notification: { permission: 'default' } });
+  loadScript(alertCtx, 'js/alerts.js');
+  const am = alertCtx.alertsManager;
+  assert.equal(am.addAlert(0, 'BTCUSDT', 'not-a-number', 50000), null);
+  assert.equal(am.addAlert(0, 'BTCUSDT', -50, 50000), null);
+  assert.equal(am.addAlert(0, 'BTCUSDT', 0, 50000), null);
+  assert.equal(am.alerts.length, 0);
+  const okAlert = am.addAlert(0, 'btcusdt', '55000', 50000);
+  assert.ok(okAlert && okAlert.symbol === 'BTCUSDT' && okAlert.price === 55000);
+  assert.equal(am.alerts.length, 1);
+
+  // 2. ConfluenceRadar visible-only scanning & recency window
+  const radarCtx = createMockContext({
+    document: { getElementById: () => null },
+    showToast: () => {},
+    DataFeedManager: { intervalToSeconds: (iv) => (iv === '1d' ? 86400 : 3600) },
+    IndicatorsEngine: {
+      calculateRSI: (c) => c.map((x) => ({ time: x.time, value: 65 })),
+      calculateGaussianChannel: (c) => ({ middle: c.map((x) => ({ time: x.time, value: 0.05 })) }),
+      calculateMACD: (c) => ({ hist: c.map((x) => ({ time: x.time, value: 1 })), macd: c.map((x) => ({ time: x.time, value: 2 })), signal: c.map((x) => ({ time: x.time, value: 1 })) }),
+      calculateBollingerBands: (c) => ({ middle: c.map((x) => ({ time: x.time, value: 0.05 })) }),
+      calculateStochRSI: (c) => ({ k: c.map((x) => ({ time: x.time, value: 70 })), d: c.map((x) => ({ time: x.time, value: 60 })) }),
+      calculateFractalHarmonic: () => ({ histData: [{ value: 1.3 }], ma: [{ value: 1.4 }] }),
+      calculateAdaptiveEFV: (c) => ({
+        composite: [{ time: c[c.length - 1].time, value: 35 }],
+        signals: [{ time: c[0].time, type: 'STRONG_BUY' }] // very old bullish signal outside recency window
+      }),
+      calculateBtcConfluencePiCycle: (c) => ({
+        combined: [{ time: c[c.length - 1].time, value: 25 }],
+        signals: [{ time: c[0].time, type: 'LONG' }]
+      })
+    }
+  });
+  loadScript(radarCtx, 'js/confluence-radar.js');
+  const cr = radarCtx.confluenceRadar;
+
+  // Generate 35 synthetic sub-$1 candles (close ~0.12345)
+  const candles = [];
+  for (let i = 0; i < 35; i++) {
+    candles.push({ time: 1700000000 + i * 86400, open: 0.12, high: 0.13, low: 0.11, close: 0.12345, volume: 100 });
+  }
+  const chartsMap = new Map();
+  for (let i = 0; i < 16; i++) {
+    chartsMap.set(i, { id: i, config: { symbol: 'DOGEUSDT', interval: '1d' }, candles });
+  }
+  const limits = { '1x1': 1, '2x2': 4, '2x4': 8, '3x3': 9, '4x4': 16 };
+  radarCtx.chartManager = {
+    activeLayout: '2x4',
+    charts: chartsMap,
+    isChartVisible: (id) => id < limits[radarCtx.chartManager.activeLayout]
+  };
+
+  // Layout totals: 8 for 2x4, 4 for 2x2, 9 for 3x3, 16 for 4x4
+  for (const [layout, expectedTotal] of [['2x4', 8], ['2x2', 4], ['3x3', 9], ['4x4', 16]]) {
+    radarCtx.chartManager.activeLayout = layout;
+    const report = cr.scanAllCharts();
+    assert.equal(report.total, expectedTotal, `Expected ${expectedTotal} for ${layout}`);
+  }
+
+  // Sub-$1 price formatting (e.g. BB / Gaussian must NOT format as $0)
+  cr.targetIndicator = 'bb';
+  const bbEval = cr.evaluateChartState(chartsMap.get(0));
+  assert.ok(!bbEval.reason.includes('$0)') && bbEval.reason.includes('$0.12345'), `Unexpected price formatting: ${bbEval.reason}`);
+
+  // Recency window ignores months-old adptefv & picycle signals and falls back to < 50 bearish
+  cr.targetIndicator = 'adptefv';
+  const efvEval = cr.evaluateChartState(chartsMap.get(0));
+  assert.equal(efvEval.state, 'bearish');
+
+  cr.targetIndicator = 'picycle';
+  const piEval = cr.evaluateChartState(chartsMap.get(0));
+  assert.equal(piEval.state, 'bearish');
+});

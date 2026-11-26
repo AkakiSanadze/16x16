@@ -39,8 +39,9 @@ class AlertsManager {
     try {
       if (window.storageManager) {
         await window.storageManager.set('settings', 'alerts', this.alerts);
+      } else {
+        localStorage.setItem('16x16_price_alerts', JSON.stringify(this.alerts));
       }
-      localStorage.setItem('16x16_price_alerts', JSON.stringify(this.alerts));
     } catch (e) {
       console.warn('[Alerts] Error saving alerts to storage:', e);
     }
@@ -69,7 +70,7 @@ class AlertsManager {
       }
     }
     if (this.audioCtx && this.audioCtx.state === 'suspended') {
-      this.audioCtx.resume();
+      this.audioCtx.resume()?.catch(() => {});
     }
   }
 
@@ -111,12 +112,18 @@ class AlertsManager {
   }
 
   addAlert(chartId, symbol, price, currentPrice) {
-    const direction = price >= currentPrice ? 'above' : 'below';
+    const parsedPrice = parseFloat(price);
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      return null;
+    }
+    const parsedCurrent = parseFloat(currentPrice);
+    const refPrice = Number.isFinite(parsedCurrent) && parsedCurrent > 0 ? parsedCurrent : parsedPrice;
+    const direction = parsedPrice >= refPrice ? 'above' : 'below';
     const alert = {
-      id: 'alert_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+      id: 'alert_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
       chartId,
-      symbol: symbol.toUpperCase(),
-      price: parseFloat(price),
+      symbol: String(symbol || 'BTCUSDT').toUpperCase(),
+      price: parsedPrice,
       direction,
       active: true,
       triggered: false,

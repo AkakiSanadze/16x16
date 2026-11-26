@@ -19,9 +19,14 @@ class MobileManager {
 
   init() {
     this.checkMobile();
-    window.addEventListener('resize', () => this.handleResize());
+    this._resizeTimer = null;
+    window.addEventListener('resize', () => {
+      clearTimeout(this._resizeTimer);
+      this._resizeTimer = setTimeout(() => this.handleResize(), 150);
+    });
     window.addEventListener('orientationchange', () => {
-      setTimeout(() => this.handleResize(), 200);
+      clearTimeout(this._resizeTimer);
+      this._resizeTimer = setTimeout(() => this.handleResize(), 200);
     });
 
     if (document.readyState === 'loading') {
@@ -32,7 +37,6 @@ class MobileManager {
   }
 
   checkMobile() {
-    const wasMobile = this.isMobile;
     this.isMobile = window.innerWidth <= 768 || (window.innerHeight <= 520 && window.innerWidth <= 950);
     return this.isMobile;
   }
@@ -224,13 +228,13 @@ class MobileManager {
             ? last.close.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })
             : last.close.toFixed(6);
           const isUp = last.close >= last.open;
-          this.updateHeaderPrice(formatted, 0, isUp);
+          this.updateHeaderPrice(formatted, isUp);
         }
       }
     }
   }
 
-  updateHeaderPrice(formattedPrice, changePct, isUp) {
+  updateHeaderPrice(formattedPrice, isUp) {
     const priceEl = document.getElementById('mob-hdr-price');
     if (!priceEl) return;
     priceEl.textContent = `$${formattedPrice}`;

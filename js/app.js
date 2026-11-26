@@ -197,9 +197,8 @@ class AppController {
       const rawSession = localStorage.getItem('16x16_active_session');
       if (rawSession) {
         const session = JSON.parse(rawSession);
-        const isCorruptedTop16Session = session && session.activeWorkspaceId === 'top-16-crypto' && new Set(session.charts?.map((c) => c.symbol)).size < 14;
         const isLegacyTop16Session = session && session.activeWorkspaceId === 'top-16-crypto';
-        if (isCorruptedTop16Session || isLegacyTop16Session || this.recoveredTop16) {
+        if (isLegacyTop16Session || this.recoveredTop16) {
           localStorage.removeItem('16x16_active_session');
           startupConfig = this.currentWorkspace;
         } else if (session && session.activeWorkspaceId === this.currentWorkspace.id && Array.isArray(session.charts) && session.charts.length > 0) {
@@ -236,12 +235,6 @@ class AppController {
     document.querySelectorAll('.btn-grid-layout').forEach((b) => {
       b.classList.toggle('active', b.dataset.layout === window.chartManager.activeLayout);
     });
-
-    if (this.recoveredBtcAll) {
-      setTimeout(() => {
-        this.showToast('აღდგენა', '«BTC ALL Timeframes»-ის მაღალი ტაიმფრეიმები (1D, 3D, 5D, 1W...) წარმატებით აღდგა! ✅', 'success');
-      }, 900);
-    }
 
     if (this.recoveredTop16) {
       setTimeout(() => {
@@ -344,6 +337,7 @@ class AppController {
       chkSync.checked = window.chartManager.crosshairSync;
       chkSync.addEventListener('change', (e) => {
         window.chartManager.crosshairSync = e.target.checked;
+        this.saveCurrentState();
         this.showToast('Crosshair Sync', e.target.checked ? 'კურსორის სინქრონიზაცია ჩართულია' : 'გამორთულია', 'info');
       });
     }
@@ -351,11 +345,7 @@ class AppController {
     // Clean Mode toggle (hide all indicators)
     const btnClean = document.getElementById('btn-clean-mode');
     if (btnClean) {
-      btnClean.addEventListener('click', () => {
-        const isHidden = window.chartManager.toggleCleanMode();
-        btnClean.classList.toggle('active', isHidden);
-        this.showToast('Clean Mode', isHidden ? 'ინდიკატორები დამალულია (სუფთა ჩარტი)' : 'ინდიკატორები გამოჩნდა', 'info');
-      });
+      btnClean.addEventListener('click', () => this.toggleCleanMode());
     }
 
     // Zen Mode / Fullscreen
@@ -436,12 +426,6 @@ class AppController {
         e.stopPropagation();
         menuTf.classList.toggle('open');
       });
-
-      document.addEventListener('click', (e) => {
-        if (menuTf.classList.contains('open') && !menuTf.contains(e.target) && e.target !== btnTfMore && !btnTfMore.contains(e.target)) {
-          menuTf.classList.remove('open');
-        }
-      });
     }
 
     // Quick Theme Switcher Button (1-Click)
@@ -504,12 +488,14 @@ class AppController {
       });
     }
 
-    // Close open menus when clicking outside
+    // Close open menus when clicking outside (single consolidated listener with null guards)
     document.addEventListener('click', (e) => {
-      if (menuSandwich && !menuSandwich.contains(e.target) && !btnSandwich.contains(e.target)) {
+      if (menuSandwich && menuSandwich.classList.contains('open') && !menuSandwich.contains(e.target) &&
+          (!btnSandwich || (e.target !== btnSandwich && !btnSandwich.contains(e.target)))) {
         menuSandwich.classList.remove('open');
       }
-      if (menuTf && !menuTf.contains(e.target) && !btnTfMore.contains(e.target)) {
+      if (menuTf && menuTf.classList.contains('open') && !menuTf.contains(e.target) &&
+          (!btnTfMore || (e.target !== btnTfMore && !btnTfMore.contains(e.target)))) {
         menuTf.classList.remove('open');
       }
     });
@@ -664,6 +650,9 @@ class AppController {
   toggleClearDrawingsMenu(anchorBtn) {
     const existing = document.getElementById('draw-clear-dropdown');
     if (existing) {
+      if (existing._closeHandler) {
+        window.removeEventListener('mousedown', existing._closeHandler);
+      }
       existing.remove();
       return;
     }
@@ -674,12 +663,13 @@ class AppController {
 
     const activeChart = window.chartManager?.charts.get(window.chartManager.activeChartId);
     const activeSymbol = activeChart ? activeChart.config.symbol : 'აქტიური';
+    const safeSymbol = this.escapeHtml(activeSymbol);
 
     menu.innerHTML = `
       <div class="draw-clear-menu-header">ნახაზების წაშლა</div>
       <div class="draw-clear-menu-item" id="dc-item-current">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
-        <span>${activeSymbol}-ის ნახაზების წაშლა</span>
+        <span>${safeSymbol}-ის ნახაზების წაშლა</span>
       </div>
       <div class="draw-clear-menu-item danger" id="dc-item-all">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
@@ -694,29 +684,41 @@ class AppController {
     menu.style.left = `${rect.right + 6}px`;
     menu.style.top = `${rect.top}px`;
 
+    const closeMenu = () => {
+      if (menu._closeHandler) {
+        window.removeEventListener('mousedown', menu._closeHandler);
+        menu._closeHandler = null;
+      }
+      menu.remove();
+    };
+
+    menu._closeHandler = (e) => {
+      if (!menu.contains(e.target) && e.target !== anchorBtn && !anchorBtn.contains(e.target)) {
+        closeMenu();
+      }
+    };
+
     menu.querySelector('#dc-item-current').addEventListener('click', () => {
       if (activeChart && window.chartManager) {
         window.chartManager.clearDrawingsForChart(activeChart.id);
       } else if (window.drawingEngine) {
         window.drawingEngine.clearDrawingsForSymbol(activeSymbol);
       }
-      menu.remove();
+      closeMenu();
     });
 
     menu.querySelector('#dc-item-all').addEventListener('click', () => {
       if (window.drawingEngine) {
         window.drawingEngine.clearAllDrawings();
       }
-      menu.remove();
+      closeMenu();
     });
 
-    const closeHandler = (e) => {
-      if (!menu.contains(e.target) && e.target !== anchorBtn) {
-        menu.remove();
-        window.removeEventListener('mousedown', closeHandler);
+    setTimeout(() => {
+      if (menu.isConnected && menu._closeHandler) {
+        window.addEventListener('mousedown', menu._closeHandler);
       }
-    };
-    setTimeout(() => window.addEventListener('mousedown', closeHandler), 10);
+    }, 10);
   }
 
   initThemeSystem() {
@@ -844,15 +846,6 @@ class AppController {
         return;
       }
 
-      // Delete or Backspace deletes active selected drawing
-      if ((e.key === 'Delete' || e.key === 'Backspace') && !isInput) {
-        if (window.drawingEngine && window.drawingEngine.selectedDrawingId) {
-          e.preventDefault();
-          window.drawingEngine.deleteSelected();
-          return;
-        }
-      }
-
       // Drawing tool shortcuts (when not typing in form field)
       if (!isInput && !e.metaKey && !e.ctrlKey) {
         const key = e.key.toLowerCase();
@@ -911,6 +904,15 @@ class AppController {
         document.querySelectorAll('.dropdown-menu').forEach((m) => m.classList.remove('open'));
       }
     });
+
+    // Keep Zen Mode state in sync when user exits fullscreen via browser Esc
+    document.addEventListener('fullscreenchange', () => {
+      if (!document.fullscreenElement && this.isZenMode) {
+        this.isZenMode = false;
+        document.body.classList.remove('zen-mode');
+        window.chartManager?.reflowAllCharts();
+      }
+    });
   }
 
   toggleZenMode() {
@@ -931,12 +933,20 @@ class AppController {
   }
 
   setupModals() {
-    // Symbol Search Modal
+    // Symbol Search Modal (debounced with sequence guard against out-of-order responses)
     const searchInput = document.getElementById('symbol-search-input');
+    this._searchSeq = 0;
     if (searchInput) {
-      searchInput.addEventListener('input', async (e) => {
-        const results = await window.dataFeedManager.searchSymbols(e.target.value);
-        this.renderSearchResults(results);
+      let searchTimer = null;
+      searchInput.addEventListener('input', (e) => {
+        const query = e.target.value;
+        const seq = ++this._searchSeq;
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(async () => {
+          const results = await window.dataFeedManager.searchSymbols(query);
+          if (seq !== this._searchSeq) return;
+          this.renderSearchResults(results);
+        }, 180);
       });
       searchInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
@@ -964,7 +974,10 @@ class AppController {
       modal.classList.add('open');
       input.value = '';
       input.focus();
-      window.dataFeedManager.searchSymbols('').then((res) => this.renderSearchResults(res));
+      const seq = ++this._searchSeq;
+      window.dataFeedManager.searchSymbols('').then((res) => {
+        if (seq === this._searchSeq) this.renderSearchResults(res);
+      });
     }
   }
 
@@ -976,15 +989,16 @@ class AppController {
     results.forEach((item) => {
       const row = document.createElement('div');
       row.className = 'search-item';
+      const marketSlug = String(item.market || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
       row.innerHTML = `
         <div class="search-item-left">
-          <span class="search-symbol">${item.symbol}</span>
-          <span class="search-name">${item.name}</span>
+          <span class="search-symbol">${this.escapeHtml(item.symbol)}</span>
+          <span class="search-name">${this.escapeHtml(item.name)}</span>
         </div>
         <div class="search-item-right">
-          <span class="badge">${item.exchange}</span>
-          <span class="badge ${item.market.toLowerCase()}">${item.market}</span>
-          <button class="btn-xs btn-apply-all" title="ყველა 16 ჩარტზე გავრცელება">All</button>
+          <span class="badge">${this.escapeHtml(item.exchange)}</span>
+          <span class="badge ${marketSlug}">${this.escapeHtml(item.market)}</span>
+          <button class="btn-xs btn-apply-all" title="ყველა ჩარტზე გავრცელება">All</button>
         </div>
       `;
 
@@ -1050,47 +1064,51 @@ class AppController {
   }
 
   saveIndicatorsModal(applyToAll = false) {
-    const hasBB = document.getElementById('ind-bb-chk').checked;
-    const hasGauss = document.getElementById('ind-gaussian-chk')?.checked || false;
-    const hasRSI = document.getElementById('ind-rsi-chk').checked;
-    const hasStochRSI = document.getElementById('ind-stochrsi-chk')?.checked || false;
-    const hasMACD = document.getElementById('ind-macd-chk').checked;
-    const hasFractal = document.getElementById('ind-fractal-chk')?.checked || false;
-    const hasAdaptEFV = document.getElementById('ind-adptefv-chk')?.checked || false;
-    const hasPiCycle = document.getElementById('ind-picycle-chk')?.checked || false;
-    const hasVol = document.getElementById('ind-vol-chk').checked;
-    const hasVPVR = document.getElementById('ind-vpvr-chk')?.checked || false;
-    const hasTPO = document.getElementById('ind-tpo-chk')?.checked || false;
-
-    const newIndicators = [
-      { id: 'bb', enabled: hasBB, params: { length: 20, mult: 2.0 } },
-      { id: 'gaussian', enabled: hasGauss, params: { period: 20, poles: 4, mult: 1.414 } },
-      { id: 'rsi', enabled: hasRSI, params: { length: 14 } },
-      { id: 'stochrsi', enabled: hasStochRSI, params: { rsiPeriod: 14, stochPeriod: 14, smoothK: 3, smoothD: 3 } },
-      { id: 'macd', enabled: hasMACD, params: { fast: 12, slow: 26, signal: 9 } },
-      { id: 'fractal', enabled: hasFractal, params: {} },
-      { id: 'adptefv', enabled: hasAdaptEFV, params: {} },
-      { id: 'picycle', enabled: hasPiCycle, params: {} },
-      { id: 'volume', enabled: hasVol, params: {} },
-      { id: 'vpvr', enabled: hasVPVR, params: { rowCount: 70, vaPercent: 0.70, position: 'right' } },
-      { id: 'tpo', enabled: hasTPO, params: { rowCount: 45, vaPercent: 0.70, bracketMinutes: 30 } }
+    const isChecked = (id) => Boolean(document.getElementById(id)?.checked);
+    const baseDefs = [
+      { id: 'bb', enabled: isChecked('ind-bb-chk'), params: { length: 20, mult: 2.0 } },
+      { id: 'gaussian', enabled: isChecked('ind-gaussian-chk'), params: { period: 20, poles: 4, mult: 1.414 } },
+      { id: 'rsi', enabled: isChecked('ind-rsi-chk'), params: { length: 14 } },
+      { id: 'stochrsi', enabled: isChecked('ind-stochrsi-chk'), params: { rsiPeriod: 14, stochPeriod: 14, smoothK: 3, smoothD: 3 } },
+      { id: 'macd', enabled: isChecked('ind-macd-chk'), params: { fast: 12, slow: 26, signal: 9 } },
+      { id: 'fractal', enabled: isChecked('ind-fractal-chk'), params: {} },
+      { id: 'adptefv', enabled: isChecked('ind-adptefv-chk'), params: {} },
+      { id: 'picycle', enabled: isChecked('ind-picycle-chk'), params: {} },
+      { id: 'volume', enabled: isChecked('ind-vol-chk'), params: {} },
+      { id: 'vpvr', enabled: isChecked('ind-vpvr-chk'), params: { rowCount: 70, vaPercent: 0.70, position: 'right' } },
+      { id: 'tpo', enabled: isChecked('ind-tpo-chk'), params: { rowCount: 45, vaPercent: 0.70, bracketMinutes: 30 } }
     ];
+
+    const buildIndicatorsFor = (wrapper) => {
+      const existingList = Array.isArray(wrapper?.config?.indicators) ? wrapper.config.indicators : [];
+      return baseDefs.map((def) => {
+        const existing = existingList.find((i) => i.id === def.id);
+        return {
+          id: def.id,
+          enabled: def.enabled,
+          params: existing?.params ? { ...def.params, ...existing.params } : { ...def.params }
+        };
+      });
+    };
 
     if (applyToAll) {
       window.chartManager.charts.forEach((wrapper) => {
-        wrapper.config.indicators = JSON.parse(JSON.stringify(newIndicators));
-        window.chartManager.applyDataToChart(wrapper, wrapper.candles);
+        wrapper.config.indicators = buildIndicatorsFor(wrapper);
+        window.chartManager.applyDataToChart(wrapper, wrapper.candles, false);
       });
-      this.showToast('ინდიკატორები', `ყველა 16 ჩარტზე შენახულია`, 'success');
+      this.showToast('ინდიკატორები', 'ყველა ჩარტზე შენახულია', 'success');
     } else {
       const wrapper = window.chartManager.charts.get(this.targetChartForIndicators);
       if (wrapper) {
-        wrapper.config.indicators = newIndicators;
-        window.chartManager.applyDataToChart(wrapper, wrapper.candles);
+        wrapper.config.indicators = buildIndicatorsFor(wrapper);
+        window.chartManager.applyDataToChart(wrapper, wrapper.candles, false);
       }
       this.showToast('ინდიკატორები', `ჩარტ ${this.targetChartForIndicators + 1}-ზე განახლდა`, 'success');
     }
 
+    if (typeof window.chartManager.syncGlobalIndicatorButtons === 'function') {
+      window.chartManager.syncGlobalIndicatorButtons();
+    }
     this.saveCurrentState();
     this.closeAllModals();
   }
@@ -1127,32 +1145,42 @@ class AppController {
     modal.classList.add('open');
   }
 
-  runPineScript(applyToAll = false) {
-    const code = document.getElementById('pine-code-editor').value;
+  async runPineScript(applyToAll = false) {
+    const codeEl = document.getElementById('pine-code-editor');
+    const logEl = document.getElementById('pine-compile-log');
+    if (!codeEl || !window.pineEngine || !window.chartManager) return;
+
+    const code = codeEl.value || '';
     const compileResult = window.pineEngine.compile(code);
 
-    const logEl = document.getElementById('pine-compile-log');
-
     if (!compileResult.success) {
-      logEl.className = 'compile-log error';
-      logEl.textContent = `❌ შეცდომა კომპილაციაში: ${compileResult.error}`;
+      if (logEl) {
+        logEl.className = 'compile-log error';
+        logEl.textContent = `❌ შეცდომა კომპილაციაში: ${compileResult.error}`;
+      }
       return;
     }
 
-    logEl.className = 'compile-log success';
-    logEl.textContent = `✅ წარმატებით დაკომპილირდა: "${compileResult.title}" (Overlay: ${compileResult.overlay})`;
+    if (logEl) {
+      logEl.className = 'compile-log success';
+      logEl.textContent = `✅ წარმატებით დაკომპილირდა: "${compileResult.title}" (Overlay: ${compileResult.overlay})`;
+    }
 
     if (applyToAll) {
+      const jobs = [];
       window.chartManager.charts.forEach((w, id) => {
-        window.chartManager.addCustomPineIndicator(id, compileResult);
+        jobs.push(window.chartManager.addCustomPineIndicator(id, compileResult));
       });
-      this.showToast('Pine Script', `"${compileResult.title}" დაემატა 16-ვე ჩარტზე!`, 'success');
+      await Promise.all(jobs);
+      this.showToast('Pine Script', `"${compileResult.title}" დაემატა ჩარტებზე!`, 'success');
     } else {
-      window.chartManager.addCustomPineIndicator(window.chartManager.activeChartId, compileResult);
+      await window.chartManager.addCustomPineIndicator(window.chartManager.activeChartId, compileResult);
       this.showToast('Pine Script', `"${compileResult.title}" დაემატა აქტიურ ჩარტზე`, 'success');
     }
 
-    setTimeout(() => this.closeAllModals(), 1200);
+    setTimeout(() => {
+      document.getElementById('modal-pine-editor')?.classList.remove('open');
+    }, 1200);
   }
 
   /**
@@ -1269,13 +1297,6 @@ class AppController {
         }
       });
 
-      // Double Click on row: always applies to ALL charts (Pro shortcut)
-      row.addEventListener('dblclick', (e) => {
-        if (e.target.closest('.wl-btn-all')) return;
-        window.chartManager.changeAllChartsSymbol(item.sym, item.ex || 'binance', 'spot');
-        this.showToast('Watchlist', `${item.sym} გავრცელდა ყველა ჩარტზე`, 'success');
-      });
-
       row.addEventListener('dragstart', (e) => {
         e.dataTransfer.setData('text/plain', item.sym);
       });
@@ -1283,38 +1304,44 @@ class AppController {
       listEl.appendChild(row);
     });
 
-    // Automatically update Watchlist prices from Binance 24h ticker for spot-on accuracy
-    fetch('https://api.binance.com/api/v3/ticker/24hr')
-      .then((res) => res.json())
-      .then((tickers) => {
-        if (!Array.isArray(tickers)) return;
-        const tickerMap = new Map();
-        for (const t of tickers) {
-          tickerMap.set(t.symbol, t);
-        }
-        defaultWatchlist.forEach((item) => {
-          const t = tickerMap.get(item.sym);
-          if (t) {
-            const p = parseFloat(t.lastPrice);
-            const chg = parseFloat(t.priceChangePercent);
-            const priceEl = document.getElementById(`wl-price-${item.sym}`);
-            const row = priceEl?.closest('.watchlist-item');
-            const chgEl = row?.querySelector('.wl-change');
-            if (priceEl && !isNaN(p)) {
-              const formattedPrice = p >= 1
-                ? p.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })
-                : (p >= 0.01 ? p.toFixed(4) : p.toFixed(6));
-              priceEl.textContent = `$${formattedPrice}`;
-            }
-            if (chgEl && !isNaN(chg)) {
-              const isUp = chg >= 0;
-              chgEl.textContent = `${isUp ? '+' : ''}${chg.toFixed(2)}%`;
-              chgEl.className = `wl-change ${isUp ? 'up' : 'down'}`;
-            }
+    // Fetch live 24h prices only for the Binance symbols in the watchlist
+    const binanceSymbols = defaultWatchlist
+      .filter((item) => !item.ex || item.ex === 'binance')
+      .map((item) => item.sym);
+    if (binanceSymbols.length > 0) {
+      const symbolsParam = encodeURIComponent(JSON.stringify(binanceSymbols));
+      fetch(`https://api.binance.com/api/v3/ticker/24hr?symbols=${symbolsParam}`)
+        .then((res) => (res.ok ? res.json() : []))
+        .then((tickers) => {
+          if (!Array.isArray(tickers)) return;
+          const tickerMap = new Map();
+          for (const t of tickers) {
+            tickerMap.set(t.symbol, t);
           }
-        });
-      })
-      .catch((err) => console.warn('[Watchlist] Live 24hr ticker fetch error:', err));
+          defaultWatchlist.forEach((item) => {
+            const t = tickerMap.get(item.sym);
+            if (t) {
+              const p = parseFloat(t.lastPrice);
+              const chg = parseFloat(t.priceChangePercent);
+              const priceEl = document.getElementById(`wl-price-${item.sym}`);
+              const row = priceEl?.closest('.watchlist-item');
+              const chgEl = row?.querySelector('.wl-change');
+              if (priceEl && !isNaN(p)) {
+                const formattedPrice = p >= 1
+                  ? p.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+                  : (p >= 0.01 ? p.toFixed(4) : p.toFixed(6));
+                priceEl.textContent = `$${formattedPrice}`;
+              }
+              if (chgEl && !isNaN(chg)) {
+                const isUp = chg >= 0;
+                chgEl.textContent = `${isUp ? '+' : ''}${chg.toFixed(2)}%`;
+                chgEl.className = `wl-change ${isUp ? 'up' : 'down'}`;
+              }
+            }
+          });
+        })
+        .catch((err) => console.warn('[Watchlist] Live 24hr ticker fetch error:', err));
+    }
 
     // Make charts drag-and-drop targets using event delegation
     const gridContainer = document.getElementById('charts-grid');
@@ -1329,11 +1356,13 @@ class AppController {
         if (!cell) return;
         e.preventDefault();
         const sym = e.dataTransfer.getData('text/plain');
-        const chartId = parseInt(cell.dataset.chartId !== undefined ? cell.dataset.chartId : cell.id?.replace('chart-cell-', ''));
+        const chartId = parseInt(cell.dataset.chartId !== undefined ? cell.dataset.chartId : cell.id?.replace('chart-cell-', ''), 10);
         if (sym && !isNaN(chartId)) {
-          const ex = (sym === 'BTC_USDT') ? 'gateio' : ((sym === 'BTCUSD') ? 'bitstamp' : ((sym === 'VVVUSDT' || sym === 'VVV') ? 'bybit' : ((sym === 'DIEMUSDT' || sym === 'DIEM') ? 'dex' : 'binance')));
-          window.chartManager.changeChartSymbol(chartId, sym, ex, 'spot');
-          this.showToast('ჩარტი ' + (chartId + 1), `${sym} დაყენდა ჩარტზე`, 'info');
+          const resolved = typeof ChartManager !== 'undefined' && ChartManager.resolveExchange
+            ? ChartManager.resolveExchange(sym)
+            : { sym, exchange: 'binance' };
+          window.chartManager.changeChartSymbol(chartId, resolved.sym, resolved.exchange, 'spot');
+          this.showToast('ჩარტი ' + (chartId + 1), `${resolved.sym} დაყენდა ჩარტზე`, 'info');
         }
       });
     }
@@ -1351,19 +1380,24 @@ class AppController {
       ? price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })
       : (price >= 0.01 ? price.toFixed(4) : price.toFixed(6));
 
+    const newPriceText = `$${formattedPrice}`;
+    if (priceEl.textContent === newPriceText) return;
+
     const oldText = priceEl.textContent.replace('$', '').replace(/,/g, '');
     const oldPrice = parseFloat(oldText);
-    const newPriceText = `$${formattedPrice}`;
+    priceEl.textContent = newPriceText;
 
-    if (priceEl.textContent !== newPriceText) {
-      priceEl.textContent = newPriceText;
-      if (!isNaN(oldPrice)) {
-        const isUp = price >= oldPrice;
+    const sidebar = document.getElementById('watchlist-sidebar');
+    if (sidebar && sidebar.classList.contains('open') && !isNaN(oldPrice)) {
+      const isUp = price >= oldPrice;
+      priceEl.classList.remove('flash-up', 'flash-down');
+      if (priceEl._flashTimer) clearTimeout(priceEl._flashTimer);
+      void priceEl.offsetWidth; // Trigger reflow only when sidebar is visible
+      priceEl.classList.add(isUp ? 'flash-up' : 'flash-down');
+      priceEl._flashTimer = setTimeout(() => {
         priceEl.classList.remove('flash-up', 'flash-down');
-        void priceEl.offsetWidth; // Trigger reflow for animation
-        priceEl.classList.add(isUp ? 'flash-up' : 'flash-down');
-        setTimeout(() => priceEl.classList.remove('flash-up', 'flash-down'), 600);
-      }
+        priceEl._flashTimer = null;
+      }, 600);
     }
   }
 
@@ -1417,11 +1451,8 @@ class AppController {
     }
   }
 
-  async promptSaveNewWorkspace() {
-    const defaultName = this.currentWorkspace ? `${this.currentWorkspace.name} (ახალი)` : 'ჩემი სტრატეგია 4x4';
-    const name = prompt('შეიყვანეთ ახალი სამუშაო სივრცის სახელი:', defaultName);
-    if (!name || !name.trim()) return;
-
+  serializeCurrentCharts() {
+    if (!window.chartManager) return [];
     const chartsState = [];
     window.chartManager.charts.forEach((w, id) => {
       const copy = {
@@ -1441,6 +1472,15 @@ class AppController {
       }
       chartsState.push(copy);
     });
+    return chartsState;
+  }
+
+  async promptSaveNewWorkspace() {
+    const defaultName = this.currentWorkspace ? `${this.currentWorkspace.name} (ახალი)` : 'ჩემი სტრატეგია 4x4';
+    const name = prompt('შეიყვანეთ ახალი სამუშაო სივრცის სახელი:', defaultName);
+    if (!name || !name.trim()) return;
+
+    const chartsState = this.serializeCurrentCharts();
 
     const newWs = {
       id: 'ws_' + Date.now(),
@@ -1494,11 +1534,11 @@ class AppController {
       return;
     }
 
-    const systemIds = ['btc-16-tf', 'btc-swing-confluence', 'btc-macro-confluence', 'top-16-crypto', 'scalper-2x2', 'scalper-focus'];
+    const systemIds = new Set(window.storageManager.getDefaultWorkspaces().map((w) => w.id));
 
     this.allWorkspaces.forEach((ws) => {
       const isActive = this.currentWorkspace && this.currentWorkspace.id === ws.id;
-      const isSystem = systemIds.includes(ws.id);
+      const isSystem = systemIds.has(ws.id);
       const chartCount = ws.charts ? ws.charts.length : 16;
       const layout = ws.layout || '4x4';
 
@@ -1561,20 +1601,10 @@ class AppController {
   }
 
   async activateWorkspaceFromModal(id) {
-    const target = this.allWorkspaces.find((w) => w.id === id);
-    if (!target) return;
-    this.currentWorkspace = target;
-    localStorage.setItem('16x16_active_workspace_id', target.id);
-    await window.chartManager.initLayout(this.currentWorkspace);
-    this.saveActiveSession();
-
-    document.querySelectorAll('.btn-grid-layout').forEach((b) => {
-      b.classList.toggle('active', b.dataset.layout === this.currentWorkspace.layout);
-    });
-
-    this.renderWorkspaceSelect();
+    const ok = await this.switchWorkspace(id);
+    if (!ok) return;
     this.renderWorkspaceManagerList();
-    this.showToast('სივრცე ჩაიტვირთა', `გააქტიურდა: "${target.name}"`, 'success');
+    this.showToast('სივრცე ჩაიტვირთა', `გააქტიურდა: "${this.currentWorkspace.name}"`, 'success');
   }
 
   async renameWorkspace(id) {
@@ -1600,27 +1630,7 @@ class AppController {
       return;
     }
 
-    const chartsState = [];
-    window.chartManager.charts.forEach((w, chartId) => {
-      const copy = {
-        id: chartId,
-        symbol: w.config.symbol,
-        exchange: w.config.exchange,
-        marketType: w.config.marketType,
-        interval: w.config.interval,
-        chartType: w.config.chartType,
-        linkGroup: w.config.linkGroup || 'none',
-        indicators: JSON.parse(JSON.stringify(w.config.indicators || [])),
-        subPaneHeights: JSON.parse(JSON.stringify(w.config.subPaneHeights || {})),
-        subPaneZooms: JSON.parse(JSON.stringify(w.config.subPaneZooms || {}))
-      };
-      if (window.chartManager.activeGlobalInterval && window.chartManager.savedMtfIntervals && window.chartManager.savedMtfIntervals.has(chartId)) {
-        copy.interval = window.chartManager.savedMtfIntervals.get(chartId);
-      }
-      chartsState.push(copy);
-    });
-
-    ws.charts = chartsState;
+    ws.charts = this.serializeCurrentCharts();
     ws.layout = window.chartManager.activeLayout;
     ws.crosshairSync = window.chartManager.crosshairSync;
     ws.updatedAt = Date.now();
@@ -1655,6 +1665,13 @@ class AppController {
       if (this.currentWorkspace) {
         localStorage.setItem('16x16_active_workspace_id', this.currentWorkspace.id);
         await window.chartManager.initLayout(this.currentWorkspace);
+        document.querySelectorAll('.btn-grid-layout').forEach((b) => {
+          b.classList.toggle('active', b.dataset.layout === this.currentWorkspace.layout);
+        });
+        this.saveActiveSession();
+      } else {
+        localStorage.removeItem('16x16_active_session');
+        localStorage.removeItem('16x16_active_workspace_id');
       }
     }
 
@@ -1679,29 +1696,25 @@ class AppController {
       }
     }
 
+    if (this.currentWorkspace) {
+      const restoredActive = defaultWorkspaces.find((w) => w.id === this.currentWorkspace.id);
+      if (restoredActive) {
+        this.currentWorkspace = restoredActive;
+        await window.chartManager.initLayout(this.currentWorkspace);
+        document.querySelectorAll('.btn-grid-layout').forEach((b) => {
+          b.classList.toggle('active', b.dataset.layout === this.currentWorkspace.layout);
+        });
+        this.saveActiveSession();
+      }
+    }
+
     this.renderWorkspaceSelect();
     this.renderWorkspaceManagerList();
     this.showToast('აღდგენა', 'ქარხნული სივრცეები წარმატებით აღდგა!', 'success');
   }
 
   exportWorkspacesJSON() {
-    const data = {
-      app: '16x16 Pro Terminal',
-      version: '1.0',
-      exportedAt: new Date().toISOString(),
-      workspaces: this.allWorkspaces
-    };
-
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `16x16_workspaces_backup_${Date.now()}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    this.showToast('Backup', 'სივრცეების სარეზერვო ფაილი ჩამოიტვირთა!', 'success');
+    return this.exportConfigJSON();
   }
 
   validateWorkspaceSchema(ws) {
@@ -1718,17 +1731,46 @@ class AppController {
     return true;
   }
 
-  async handleWorkspaceFileImport(event) {
+  handleWorkspaceFileImport(event) {
+    return this.importConfigJSON(event);
+  }
+
+  exportConfigJSON() {
+    const data = {
+      app: '16x16 Pro Terminal',
+      version: '1.0',
+      exportedAt: new Date().toISOString(),
+      theme: this.currentThemePreference || 'system',
+      candlePalette: this.currentCandlePalette || 'classic',
+      activeWorkspaceId: this.currentWorkspace?.id || 'btc-big-tf',
+      workspaces: this.allWorkspaces
+    };
+
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `multi-chart-16x16-backup-${Date.now()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    this.showToast('ექსპორტი', 'კონფიგურაციის JSON ფაილი გადმოწერილია', 'success');
+  }
+
+  async importConfigJSON(event) {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
 
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      const importedWorkspaces = Array.isArray(parsed) ? parsed : (parsed.workspaces || []);
+      const importedWorkspaces = Array.isArray(parsed)
+        ? parsed
+        : (Array.isArray(parsed?.workspaces) ? parsed.workspaces : (parsed?.charts ? [parsed] : []));
 
-      if (!Array.isArray(importedWorkspaces) || importedWorkspaces.length === 0) {
-        alert('არასწორი JSON ფაილი: სამუშაო სივრცეები ვერ მოიძებნა.');
+      if (importedWorkspaces.length === 0) {
+        this.showToast('იმპორტის შეცდომა', 'არასწორი JSON ფაილი: სამუშაო სივრცეები ვერ მოიძებნა', 'error');
         return;
       }
 
@@ -1749,93 +1791,48 @@ class AppController {
       }
 
       if (validCount === 0) {
-        alert('არასწორი JSON ფაილი: ვალიდური სამუშაო სივრცეები ვერ მოიძებნა.');
+        this.showToast('იმპორტის შეცდომა', 'ფაილი არ შეიცავს ვალიდურ სამუშაო სივრცეებს', 'error');
         return;
       }
 
-      // Clear old active session so newly imported workspace data isn't overwritten
       localStorage.removeItem('16x16_active_session');
 
-      if (parsed.theme) {
-        this.applyTheme(parsed.theme, true);
-      }
-      if (parsed.candlePalette) {
-        this.applyCandlePalette(parsed.candlePalette, true);
+      if (!Array.isArray(parsed)) {
+        if (parsed.theme) {
+          this.applyTheme(parsed.theme, true);
+        }
+        if (parsed.candlePalette) {
+          this.applyCandlePalette(parsed.candlePalette, true);
+        }
+        if (parsed.activeWorkspaceId) {
+          const targetWs = this.allWorkspaces.find((w) => w.id === parsed.activeWorkspaceId);
+          if (targetWs) {
+            this.currentWorkspace = targetWs;
+            localStorage.setItem('16x16_active_workspace_id', targetWs.id);
+            await window.chartManager.initLayout(this.currentWorkspace);
+            document.querySelectorAll('.btn-grid-layout').forEach((b) => {
+              b.classList.toggle('active', b.dataset.layout === this.currentWorkspace.layout);
+            });
+            this.saveActiveSession();
+          }
+        }
       }
 
       this.renderWorkspaceSelect();
       this.renderWorkspaceManagerList();
-      this.showToast('იმპორტი', `${validCount} სივრცე წარმატებით შემოვიდა!`, 'success');
+      this.showToast('იმპორტი', `${validCount} სამუშაო სივრცე წარმატებით ჩაიტვირთა!`, 'success');
     } catch (err) {
       console.error('[Import] Failed to parse file:', err);
-      alert('ფაილის წაკითხვის შეცდომა: დარწმუნდით, რომ ფაილი ვალიდური JSON-ია.');
+      this.showToast('იმპორტის შეცდომა', 'ფაილის წაკითხვის შეცდომა: დარწმუნდით, რომ ვალიდური JSON-ია', 'error');
     } finally {
       event.target.value = '';
     }
   }
 
-  exportConfigJSON() {
-    const data = {
-      version: '1.0',
-      exportedAt: new Date().toISOString(),
-      workspaces: this.allWorkspaces,
-      activeWorkspaceId: this.currentWorkspace?.id || 'top-16-crypto',
-      theme: this.currentThemePreference || 'system',
-      candlePalette: this.currentCandlePalette || 'classic'
-    };
-
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `multi-chart-16x16-backup-${Date.now()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    this.showToast('ექსპორტი', 'კონფიგურაციის JSON ფაილი გადმოწერილია', 'success');
-  }
-
-  importConfigJSON(event) {
-    const file = event.target.files && event.target.files[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      try {
-        const parsed = JSON.parse(e.target.result);
-        if (parsed.workspaces && Array.isArray(parsed.workspaces)) {
-          let count = 0;
-          for (const ws of parsed.workspaces) {
-            if (!this.validateWorkspaceSchema(ws)) continue;
-            await window.storageManager.set('workspaces', ws.id, ws);
-            count++;
-          }
-          if (count > 0) {
-            localStorage.removeItem('16x16_active_session');
-            this.showToast('იმპორტი', `${count} კონფიგურაცია წარმატებით ჩაიტვირთა!`, 'success');
-            setTimeout(() => location.reload(), 800);
-          } else {
-            alert('ფაილი არ შეიცავს ვალიდურ სამუშაო სივრცეებს!');
-          }
-        }
-      } catch (err) {
-        alert('არასწორი JSON ფაილი!');
-      }
-    };
-    reader.readAsText(file);
-  }
-
   saveActiveSession() {
     if (!this.currentWorkspace || !window.chartManager) return;
 
-    const chartConfigs = [];
-    window.chartManager.charts.forEach((wrapper, id) => {
-      const copy = JSON.parse(JSON.stringify(wrapper.config));
-      // If a global sync interval is active, do NOT destroy the underlying MTF distribution in session!
-      if (window.chartManager.activeGlobalInterval && window.chartManager.savedMtfIntervals && window.chartManager.savedMtfIntervals.has(id)) {
-        copy.interval = window.chartManager.savedMtfIntervals.get(id);
-      }
-      chartConfigs.push(copy);
-    });
+    const chartConfigs = this.serializeCurrentCharts();
 
     // Mobile mode forces the grid to 1x1. Persisting that would leave a desktop
     // boot showing 1 of 16 cells, so store the desktop layout instead.
@@ -2032,9 +2029,12 @@ class AppController {
       });
     }
 
-    // Run radar scan every 2 seconds
-    setInterval(() => {
-      this.pollConfluenceRadar();
+    // Run radar scan every 2 seconds while tab is visible
+    if (this._radarInterval) clearInterval(this._radarInterval);
+    this._radarInterval = setInterval(() => {
+      if (!document.hidden) {
+        this.pollConfluenceRadar();
+      }
     }, 2000);
   }
 
@@ -2129,7 +2129,7 @@ class AppController {
   }
 
   escapeHtml(str) {
-    if (!str) return '';
+    if (str === null || str === undefined) return '';
     return String(str)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
@@ -2139,9 +2139,12 @@ class AppController {
   }
 
   toggleCleanMode() {
-    if (window.chartManager) {
-      window.chartManager.toggleCleanMode();
-    }
+    if (!window.chartManager) return false;
+    const isHidden = window.chartManager.toggleCleanMode();
+    const btnClean = document.getElementById('btn-clean-mode');
+    if (btnClean) btnClean.classList.toggle('active', isHidden);
+    this.showToast('Clean Mode', isHidden ? 'ინდიკატორები დამალულია (სუფთა ჩარტი)' : 'ინდიკატორები გამოჩნდა', 'info');
+    return isHidden;
   }
 }
 
