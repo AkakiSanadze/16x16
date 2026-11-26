@@ -58,7 +58,7 @@ class StorageManager {
           const store = tx.objectStore(storeName);
           const req = store.get(key);
           req.onsuccess = () => {
-            if (!req.result) return resolve(null);
+            if (!req.result) return resolve(this.getFromLocal(storeName, key));
             if (typeof req.result === 'object' && 'value' in req.result) {
               return resolve(req.result.value);
             }
@@ -81,7 +81,7 @@ class StorageManager {
         try {
           const tx = this.db.transaction(storeName, 'readwrite');
           const store = tx.objectStore(storeName);
-          const record = typeof value === 'object' && value.id === key ? value : { id: key, key, value, updatedAt: Date.now() };
+          const record = value !== null && typeof value === 'object' && value.id === key ? value : { id: key, key, value, updatedAt: Date.now() };
           store.put(record);
           tx.oncomplete = () => resolve(true);
           tx.onerror = () => {
@@ -195,6 +195,20 @@ class StorageManager {
     return results;
   }
 
+  buildPresetCharts(intervals, symbol, exchange, defaultIndicators, marketType = 'spot') {
+    return intervals.map((interval, i) => ({
+      id: i,
+      symbol,
+      exchange,
+      marketType,
+      interval,
+      chartType: 'candlestick',
+      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
+      drawings: [],
+      alerts: []
+    }));
+  }
+
   getDefaultWorkspaces() {
     // Standard indicators for default setups: Gaussian Channel, MACD, RSI, Volume
     const defaultIndicators = [
@@ -207,50 +221,20 @@ class StorageManager {
     // 1. Primary Default Preset: BTC Big timeframes (Macro & Swing)
     const btcBigIntervals = [
       '1d', '3d', '5d', '1w',
-      '2w', '1M', '3M', '6M',
-      '6h', '8h', '12h', '4h',
-      '2h', '1h', '15m', '5m'
+      '2w', '1M', '3M', '1Y',
+      '6M', '12h', '8h', '6h',
+      '4h', '2h', '1h', '15m'
     ];
 
-    const btcBigCharts = btcBigIntervals.map((interval, i) => ({
-      id: i,
-      symbol: 'BTCUSDT',
-      exchange: 'binance',
-      marketType: 'spot',
-      interval: interval,
-      chartType: 'candlestick',
-      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
-      drawings: [],
-      alerts: []
-    }));
+    const btcBigCharts = this.buildPresetCharts(btcBigIntervals, 'BTCUSDT', 'binance', defaultIndicators);
 
     // 2. Gate.io BTC Historical (2011+ Longest History) Preset
-    const btcLongestCharts = btcBigIntervals.map((interval, i) => ({
-      id: i,
-      symbol: 'BTC_USDT',
-      exchange: 'gateio',
-      marketType: 'spot',
-      interval: interval,
-      chartType: 'candlestick',
-      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
-      drawings: [],
-      alerts: []
-    }));
+    const btcLongestCharts = this.buildPresetCharts(btcBigIntervals, 'BTC_USDT', 'gateio', defaultIndicators);
 
     // 3. Bitstamp BTC Historical (2011+ Alternate) Preset
-    const btcBitstampCharts = btcBigIntervals.map((interval, i) => ({
-      id: i,
-      symbol: 'BTCUSD',
-      exchange: 'bitstamp',
-      marketType: 'spot',
-      interval: interval,
-      chartType: 'candlestick',
-      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
-      drawings: [],
-      alerts: []
-    }));
+    const btcBitstampCharts = this.buildPresetCharts(btcBigIntervals, 'BTCUSD', 'bitstamp', defaultIndicators);
 
-    // 2. 16 distinct intervals for BTC Multi-Timeframe setup (1m -> 3M)
+    // 4. 16 distinct intervals for BTC Multi-Timeframe setup (1m -> 3M)
     const btc16Intervals = [
       '1m', '3m', '5m', '15m',
       '30m', '1h', '2h', '4h',
@@ -258,19 +242,9 @@ class StorageManager {
       '3d', '1w', '1M', '3M'
     ];
 
-    const btc16Charts = btc16Intervals.map((interval, i) => ({
-      id: i,
-      symbol: 'BTCUSDT',
-      exchange: 'binance',
-      marketType: 'spot',
-      interval: interval,
-      chartType: 'candlestick',
-      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
-      drawings: [],
-      alerts: []
-    }));
+    const btc16Charts = this.buildPresetCharts(btc16Intervals, 'BTCUSDT', 'binance', defaultIndicators);
 
-    // 3. Top 16 crypto watchlist preset
+    // 5. Top 16 crypto watchlist preset
     const top16Coins = [
       { sym: 'BTCUSDT', ex: 'binance' },
       { sym: 'ETHUSDT', ex: 'binance' },
@@ -302,57 +276,16 @@ class StorageManager {
       alerts: []
     }));
 
-    // 4. Stellar Lumens XLM Multi-Timeframe setup (1m -> 3M)
-    const xlm16Intervals = [
-      '1m', '3m', '5m', '15m',
-      '30m', '1h', '2h', '4h',
-      '6h', '8h', '12h', '1d',
-      '3d', '1w', '1M', '3M'
-    ];
-
-    const xlm16Charts = xlm16Intervals.map((interval, i) => ({
-      id: i,
-      symbol: 'XLMUSDT',
-      exchange: 'binance',
-      marketType: 'spot',
-      interval: interval,
-      chartType: 'candlestick',
-      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
-      drawings: [],
-      alerts: []
-    }));
-
-    // 5. Zcash ZEC Multi-Timeframe setup (1m -> 3M)
-    const zec16Charts = btc16Intervals.map((interval, i) => ({
-      id: i,
-      symbol: 'ZECUSDT',
-      exchange: 'binance',
-      marketType: 'spot',
-      interval: interval,
-      chartType: 'candlestick',
-      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
-      drawings: [],
-      alerts: []
-    }));
-
-    // 6. Litecoin LTC Multi-Timeframe setup (1m -> 3M)
-    const ltc16Charts = btc16Intervals.map((interval, i) => ({
-      id: i,
-      symbol: 'LTCUSDT',
-      exchange: 'binance',
-      marketType: 'spot',
-      interval: interval,
-      chartType: 'candlestick',
-      indicators: JSON.parse(JSON.stringify(defaultIndicators)),
-      drawings: [],
-      alerts: []
-    }));
+    // 6. Stellar Lumens XLM, ZEC, LTC Multi-Timeframe setups (1m -> 3M)
+    const xlm16Charts = this.buildPresetCharts(btc16Intervals, 'XLMUSDT', 'binance', defaultIndicators);
+    const zec16Charts = this.buildPresetCharts(btc16Intervals, 'ZECUSDT', 'binance', defaultIndicators);
+    const ltc16Charts = this.buildPresetCharts(btc16Intervals, 'LTCUSDT', 'binance', defaultIndicators);
 
     return [
       {
         id: 'btc-big-tf',
         name: 'BTC Big timeframes',
-        description: 'BTCUSDT მაკრო და სვინგ ტაიმფრეიმები (1D, 3D, 5D, 1W, 2W, 1M, 3M, 6M...) - Gaussian, MACD & RSI',
+        description: 'BTCUSDT მაკრო და სვინგ ტაიმფრეიმები (1D, 3D, 5D, 1W, 2W, 1M, 3M, 1Y) - Gaussian, MACD & RSI',
         layout: '2x4',
         crosshairSync: true,
         charts: btcBigCharts
@@ -360,7 +293,7 @@ class StorageManager {
       {
         id: 'btc-macro-longest',
         name: 'Bitcoin Macro 2011+ (Longest History)',
-        description: 'BTC_USDT უძველესი ისტორია (Gate.io 2011-დან დღემდე) - მაკრო და სვინგ ტაიმფრეიმები (1D, 3D, 5D, 1W, 2W, 1M, 3M, 6M) - Gaussian, MACD & RSI',
+        description: 'BTC_USDT უძველესი ისტორია (Gate.io 2011-დან დღემდე) - მაკრო და სვინგ ტაიმფრეიმები (1D, 3D, 5D, 1W, 2W, 1M, 3M, 1Y) - Gaussian, MACD & RSI',
         layout: '2x4',
         crosshairSync: true,
         charts: btcLongestCharts
@@ -368,7 +301,7 @@ class StorageManager {
       {
         id: 'btc-bitstamp-macro',
         name: 'Bitcoin Macro 2011+ (Bitstamp)',
-        description: 'BTCUSD უძველესი ისტორია (2011-დან დღემდე) - მაკრო და სვინგ ტაიმფრეიმები (1D, 3D, 5D, 1W, 2W, 1M, 3M, 6M)',
+        description: 'BTCUSD უძველესი ისტორია (2011-დან დღემდე) - მაკრო და სვინგ ტაიმფრეიმები (1D, 3D, 5D, 1W, 2W, 1M, 3M, 1Y)',
         layout: '2x4',
         crosshairSync: true,
         charts: btcBitstampCharts

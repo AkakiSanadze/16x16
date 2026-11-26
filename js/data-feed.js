@@ -74,6 +74,7 @@ async function fetchT(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS, attempts 
     try {
       const res = await fetch(url, { ...options, signal: controller.signal });
       if (attempt < attempts - 1 && (res.status === 429 || res.status >= 500)) {
+        try { await res.body?.cancel?.(); } catch {}
         lastErr = new Error(`HTTP ${res.status}`);
         await new Promise((r) => setTimeout(r, 500));
         continue;
@@ -95,16 +96,36 @@ class DataFeedManager {
     this.subscribers = new Map(); // key: `${exchange}_${marketType}_${symbol}_${interval}` -> Set of callbacks
     this.sockets = new Map(); // key: `${exchange}_${marketType}` -> WebSocket instance
     this.reconnectTimers = new Map();
+    this.reconnectAttempts = new Map(); // socketKey -> consecutive failures
     this.pingIntervals = new Map();
     this.subIdCounter = 1;
     this.activeSubscriptions = new Map(); // socketKey -> Set of streamNames
     this.diemCache = new Map(); // cacheKey -> { time, data }
     this.diemInFlight = new Map(); // cacheKey -> Promise
-    this.gateioCache = new Map(); // interval -> { time, data }
-    this.gateioInFlight = new Map(); // interval -> Promise
+    this.gateioCache = new Map(); // `${gatePair}_${interval}` -> { time, data }
+    this.gateioInFlight = new Map(); // `${gatePair}_${interval}` -> Promise
     this.bitstampDailyCache = null; // { time, data }
     this.bitstampInFlight = null; // Promise
     this.lastError = null; // { message, at, symbol, interval, exchange } — last failed load
+  }
+
+  static normalizeSymbol(symbol) {
+    return String(symbol || '').trim().toUpperCase().replace(/\//g, '');
+  }
+
+  normalizeSymbol(symbol) {
+    return DataFeedManager.normalizeSymbol(symbol);
+  }
+
+  static formatGateioPair(symbol) {
+    const sym = DataFeedManager.normalizeSymbol(symbol);
+    if (!sym) return 'BTC_USDT';
+    if (sym.includes('_')) return sym;
+    if (sym === 'BTCUSD') return 'BTC_USDT';
+    if (sym.endsWith('USDT') && sym.length > 4) return `${sym.slice(0, -4)}_USDT`;
+    if (sym.endsWith('USDC') && sym.length > 4) return `${sym.slice(0, -4)}_USDC`;
+    if (sym.endsWith('USD') && sym.length > 3) return `${sym.slice(0, -3)}_USD`;
+    return `${sym}_USDT`;
   }
 
   /**
@@ -211,7 +232,8 @@ class DataFeedManager {
 
     // 6. Seconds
     if (interval.endsWith('s')) {
-      return timeSec;
+      const secs = parseInt(interval, 10) || 1;
+      return secs > 1 ? Math.floor(timeSec / secs) * secs : timeSec;
     }
 
     return timeSec;
@@ -223,6 +245,7 @@ class DataFeedManager {
   static intervalToSeconds(interval) {
     if (!interval) return 900;
     if (interval === '1s') return 1;
+    if (interval === '10s') return 10;
     if (interval === '1m') return 60;
     if (interval === '3m') return 180;
     if (interval === '5m') return 300;
@@ -242,7 +265,7 @@ class DataFeedManager {
     if (interval === '1M') return 30 * 86400;
     if (interval === '3M') return 90 * 86400;
     if (interval === '6M') return 180 * 86400;
-    if (interval === '1Y') return 365 * 86400;
+    if (interval === '1Y' || interval === '12M') return 365 * 86400;
     return 900;
   }
 
@@ -251,7 +274,6 @@ class DataFeedManager {
    */
   static aggregateKlines(rawKlines, targetInterval) {
     if (!rawKlines || rawKlines.length === 0) return [];
-    const isFallback = Boolean(rawKlines[0]?.isFallback);
     const isReference = Boolean(rawKlines[0]?.isReference);
     const result = [];
     let cur = null;
@@ -269,7 +291,6 @@ class DataFeedManager {
           volume: bar.volume,
           color: bar.close >= bar.open ? '#089981' : '#f23645'
         };
-        if (isFallback) cur.isFallback = true;
         if (isReference) cur.isReference = true;
       } else {
         cur.high = Math.max(cur.high, bar.high);
@@ -277,8 +298,6 @@ class DataFeedManager {
         cur.close = bar.close;
         cur.volume += bar.volume;
         cur.color = cur.close >= cur.open ? '#089981' : '#f23645';
-        if (isFallback) cur.isFallback = true;
-        if (isReference) cur.isReference = true;
       }
     }
     if (cur) result.push(cur);
@@ -302,7 +321,7 @@ class DataFeedManager {
 
     this.bitstampInFlight = (async () => {
       try {
-        let allCandles = [];
+        const pages = [];
         let end = null;
         for (let i = 0; i < 7; i++) {
           const url = `https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=86400&limit=1000${end ? `&end=${end}` : ''}`;
@@ -311,11 +330,12 @@ class DataFeedManager {
           const json = await res.json();
           const ohlc = json.data?.ohlc || [];
           if (ohlc.length === 0) break;
-          allCandles = [...ohlc, ...allCandles];
+          pages.unshift(ohlc);
           const earliestInBatch = parseInt(ohlc[0].timestamp, 10);
           if (earliestInBatch <= 1313625600) break; // Aug 18, 2011 genesis on Bitstamp
           end = earliestInBatch - 1;
         }
+        const allCandles = pages.flat();
 
         const candleMap = new Map();
         for (const c of allCandles) {
@@ -351,26 +371,38 @@ class DataFeedManager {
   }
 
   /**
-   * Fetch continuous BTC_USDT historical data from Gate.io (March 2013 to Present).
-   * Combined with BTC_GENESIS_MONTHLY (August 2011 to February 2013), this provides
-   * a full 15-year continuous candlestick history (183 monthly candles) for macro indicators.
+   * Fetch continuous historical data from Gate.io.
+   * For BTC_USDT, combines with BTC_GENESIS_MONTHLY (August 2011 to February 2013)
+   * and Bitstamp daily history for full 15-year macro depth.
    */
-  async fetchGateioKlines(interval, limit = 1000) {
+  async fetchGateioKlines(symbolOrInterval, intervalOrLimit = 1000, maybeLimit = 1000) {
+    let symbol = 'BTC_USDT';
+    let interval = symbolOrInterval;
+    let limit = typeof intervalOrLimit === 'number' ? intervalOrLimit : maybeLimit;
+    if (typeof intervalOrLimit === 'string') {
+      symbol = symbolOrInterval || 'BTC_USDT';
+      interval = intervalOrLimit;
+    }
+
+    const gatePair = DataFeedManager.formatGateioPair(symbol);
+    const cacheKey = `${gatePair}_${interval}`;
     const now = Date.now();
-    const cached = this.gateioCache.get(interval);
+    const cached = this.gateioCache.get(cacheKey);
     if (cached && (now - cached.time) < 60000 && cached.data.length > 0) {
       return cached.data;
     }
 
-    if (this.gateioInFlight.has(interval)) {
-      return this.gateioInFlight.get(interval);
+    if (this.gateioInFlight.has(cacheKey)) {
+      return this.gateioInFlight.get(cacheKey);
     }
+
+    const isBtcPair = gatePair === 'BTC_USDT';
 
     const promise = (async () => {
       try {
         let result = [];
         if (['1M', '3M', '6M', '1Y', '12M'].includes(interval)) {
-          const url = 'https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=30d&limit=1000';
+          const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${gatePair}&interval=30d&limit=1000`;
           const res = await fetchT(url);
           if (!res.ok) throw new Error(`Gate.io monthly error: ${res.status}`);
           const data = await res.json();
@@ -385,7 +417,8 @@ class DataFeedManager {
           }));
 
           const candleMap = new Map();
-          [...BTC_GENESIS_MONTHLY, ...gateMonthly].forEach((c) => {
+          const combined = isBtcPair ? [...BTC_GENESIS_MONTHLY, ...gateMonthly] : gateMonthly;
+          combined.forEach((c) => {
             candleMap.set(c.time, c);
           });
           const fullMonthly = Array.from(candleMap.values()).sort((a, b) => a.time - b.time);
@@ -396,7 +429,7 @@ class DataFeedManager {
             result = DataFeedManager.aggregateKlines(fullMonthly, interval);
           }
         } else if (interval === '1w' || interval === '2w') {
-          const url = 'https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=7d&limit=1000';
+          const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${gatePair}&interval=7d&limit=1000`;
           const res = await fetchT(url);
           if (!res.ok) throw new Error(`Gate.io weekly error: ${res.status}`);
           const data = await res.json();
@@ -420,35 +453,40 @@ class DataFeedManager {
             result = DataFeedManager.aggregateKlines(cleanWeekly, interval);
           }
         } else if (['1d', '3d', '5d'].includes(interval)) {
-          let allDaily = [];
+          const dailyPages = [];
           try {
-            const res1 = await fetchT('https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=1d&limit=1000');
+            const res1 = await fetchT(`https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${gatePair}&interval=1d&limit=1000`);
             if (res1.ok) {
               const data1 = await res1.json();
-              allDaily = [...data1];
-              let earliest = data1.length > 0 ? parseInt(data1[0][0], 10) : 0;
-              let page = 0;
-              while (earliest > 1500000000 && page < 5) {
-                page++;
-                const resNext = await fetchT(`https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=1d&limit=1000&to=${earliest - 1}`);
-                if (!resNext.ok) break;
-                const dataNext = await resNext.json();
-                if (!Array.isArray(dataNext) || dataNext.length === 0) break;
-                allDaily = [...dataNext, ...allDaily];
-                const nextEarliest = parseInt(dataNext[0][0], 10);
-                if (nextEarliest >= earliest) break;
-                earliest = nextEarliest;
+              if (Array.isArray(data1) && data1.length > 0) {
+                dailyPages.unshift(data1);
+                let earliest = parseInt(data1[0][0], 10);
+                let page = 0;
+                while (earliest > 1500000000 && page < 5) {
+                  page++;
+                  const resNext = await fetchT(`https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${gatePair}&interval=1d&limit=1000&to=${earliest - 1}`);
+                  if (!resNext.ok) break;
+                  const dataNext = await resNext.json();
+                  if (!Array.isArray(dataNext) || dataNext.length === 0) break;
+                  dailyPages.unshift(dataNext);
+                  const nextEarliest = parseInt(dataNext[0][0], 10);
+                  if (nextEarliest >= earliest) break;
+                  earliest = nextEarliest;
+                }
               }
             }
           } catch (e) {
             console.warn('[DataFeed] Gate.io daily fetch warning:', e);
           }
+          const allDaily = dailyPages.flat();
 
-          // Merge with Bitstamp historical daily (2011-2018) for complete macro depth
+          // Merge with Bitstamp historical daily (2011-2018) for BTC macro depth
           let bitstampHistory = [];
-          try {
-            bitstampHistory = await this.fetchBitstampDailyFull();
-          } catch (e) {}
+          if (isBtcPair) {
+            try {
+              bitstampHistory = await this.fetchBitstampDailyFull();
+            } catch (e) {}
+          }
 
           const dMap = new Map();
           if (bitstampHistory && bitstampHistory.length > 0) {
@@ -486,11 +524,11 @@ class DataFeedManager {
         } else if (['3m', '2h', '6h', '12h'].includes(interval)) {
           const baseMap = { '3m': { base: '1m', mult: 3 }, '2h': { base: '1h', mult: 2 }, '6h': { base: '1h', mult: 6 }, '12h': { base: '4h', mult: 3 } };
           const cfg = baseMap[interval];
-          const rawBars = await this.fetchGateioKlines(cfg.base, Math.min(1000, limit * cfg.mult));
+          const rawBars = await this.fetchGateioKlines(gatePair, cfg.base, Math.min(1000, limit * cfg.mult));
           result = DataFeedManager.aggregateKlines(rawBars, interval);
         } else {
           const gateInterval = this.getExchangeInterval('gateio', interval);
-          const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=${gateInterval}&limit=${Math.min(limit, 1000)}`;
+          const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${gatePair}&interval=${gateInterval}&limit=${Math.min(limit, 1000)}`;
           const res = await fetchT(url);
           if (!res.ok) throw new Error(`Gate.io error: ${res.status}`);
           const data = await res.json();
@@ -505,17 +543,17 @@ class DataFeedManager {
           }));
         }
 
-        this.gateioCache.set(interval, { time: Date.now(), data: result });
+        this.gateioCache.set(cacheKey, { time: Date.now(), data: result });
         return result;
       } catch (e) {
-        console.warn(`[DataFeed] Error in fetchGateioKlines (${interval}):`, e);
-        return this.gateioCache.get(interval)?.data || [];
+        console.warn(`[DataFeed] Error in fetchGateioKlines (${gatePair} ${interval}):`, e);
+        return this.gateioCache.get(cacheKey)?.data || [];
       } finally {
-        this.gateioInFlight.delete(interval);
+        this.gateioInFlight.delete(cacheKey);
       }
     })();
 
-    this.gateioInFlight.set(interval, promise);
+    this.gateioInFlight.set(cacheKey, promise);
     return promise;
   }
 
@@ -523,7 +561,7 @@ class DataFeedManager {
    * Fetch historical candlestick data
    */
   async fetchHistoricalKlines(exchange, marketType, symbol, interval, limit = 500) {
-    const sym = symbol.toUpperCase().replace('/', '');
+    const sym = this.normalizeSymbol(symbol);
     let activeExchange = exchange;
 
     // Special routing for DEX tokens (DIEM has native multi-timeframe aggregation from real pool history)
@@ -531,11 +569,11 @@ class DataFeedManager {
       return this.fetchDiemKlines(interval, limit);
     }
     if (sym === 'BTC_USDT' || activeExchange === 'gateio') {
-      return this.fetchGateioKlines(interval, limit);
+      return this.fetchGateioKlines(sym, interval, limit);
     }
     if (sym === 'BTCUSD' || activeExchange === 'bitstamp') {
       // Direct Bitstamp REST is blocked by CORS/anti-bot in browser; provide authentic 2011+ macro history via Gate.io + Genesis
-      const gateData = await this.fetchGateioKlines(interval, limit);
+      const gateData = await this.fetchGateioKlines(sym, interval, limit);
       if (gateData && gateData.length > 0) return gateData;
       activeExchange = 'bitstamp';
     }
@@ -572,8 +610,9 @@ class DataFeedManager {
         const res = await fetchT(url);
         if (!res.ok) {
           // If Binance fails (e.g. Bybit-only coin), try Bybit as secondary
+          const bybitCategory = isFutures ? 'linear' : 'spot';
           const bybitInterval = this.getExchangeInterval('bybit', interval);
-          const bybitRes = await fetchT(`https://api.bybit.com/v5/market/kline?category=spot&symbol=${sym}&interval=${bybitInterval}&limit=${Math.min(limit, 200)}`);
+          const bybitRes = await fetchT(`https://api.bybit.com/v5/market/kline?category=${bybitCategory}&symbol=${sym}&interval=${bybitInterval}&limit=${Math.min(limit, 1000)}`);
           if (bybitRes.ok) {
             const bybitJson = await bybitRes.json();
             if (bybitJson.retCode === 0 && bybitJson.result && bybitJson.result.list && bybitJson.result.list.length > 0) {
@@ -619,7 +658,7 @@ class DataFeedManager {
         });
       } else if (activeExchange === 'bybit') {
         const category = marketType === 'futures' ? 'linear' : 'spot';
-        const url = `https://api.bybit.com/v5/market/kline?category=${category}&symbol=${sym}&interval=${exInterval}&limit=${Math.min(limit, 200)}`;
+        const url = `https://api.bybit.com/v5/market/kline?category=${category}&symbol=${sym}&interval=${exInterval}&limit=${Math.min(limit, 1000)}`;
 
         const res = await fetchT(url);
         if (!res.ok) throw new Error(`Bybit error: ${res.status} ${res.statusText}`);
@@ -644,12 +683,13 @@ class DataFeedManager {
             low,
             close,
             volume,
+            isSynthetic: interval === '1s',
             color: close >= open ? '#089981' : '#f23645'
           };
         });
       } else if (activeExchange === 'bitstamp') {
-        const step = this.getExchangeInterval('bitstamp', interval);
-        const url = `https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=${step}&limit=${Math.min(limit, 1000)}`;
+        const pairSlug = sym.toLowerCase();
+        const url = `https://www.bitstamp.net/api/v2/ohlc/${pairSlug}/?step=${exInterval}&limit=${Math.min(limit, 1000)}`;
         const res = await fetchT(url);
         if (!res.ok) throw new Error(`Bitstamp error: ${res.status} ${res.statusText}`);
         const json = await res.json();
@@ -707,6 +747,10 @@ class DataFeedManager {
         }
         const json = await res.json();
         const rawList = json?.data?.attributes?.ohlcv_list || [];
+        if (this.diemCache.size >= 50) {
+          const oldestKey = this.diemCache.keys().next().value;
+          if (oldestKey !== undefined) this.diemCache.delete(oldestKey);
+        }
         this.diemCache.set(cacheKey, { time: Date.now(), data: rawList });
         return rawList;
       } finally {
@@ -796,7 +840,7 @@ class DataFeedManager {
         let aggregate = 15;
         let postAggregate = 1;
 
-        if (interval === '1m') { timeframe = 'minute'; aggregate = 1; }
+        if (interval === '1s' || interval === '1m') { timeframe = 'minute'; aggregate = 1; }
         else if (interval === '3m') { timeframe = 'minute'; aggregate = 1; postAggregate = 3; }
         else if (interval === '5m') { timeframe = 'minute'; aggregate = 5; }
         else if (interval === '15m') { timeframe = 'minute'; aggregate = 15; }
@@ -883,22 +927,19 @@ class DataFeedManager {
 
     // Last resort: a real live USD quote from DexScreener (null when unavailable).
     let livePrice = null;
-    try {
-      const dsRes = await fetchT(`https://api.dexscreener.com/latest/dex/pairs/base/${diemUsdcPool}`);
-      if (dsRes.ok) {
+    for (const pool of [diemUsdcPool, vvvDiemPool]) {
+      try {
+        const dsRes = await fetchT(`https://api.dexscreener.com/latest/dex/pairs/base/${pool}`);
+        if (!dsRes.ok) continue;
         const dsJson = await dsRes.json();
         const p = parseFloat(dsJson?.pair?.priceUsd || dsJson?.pairs?.[0]?.priceUsd);
-        if (Number.isFinite(p) && p > 0) livePrice = p;
-      }
-    } catch (e) {
-      try {
-        const dsRes2 = await fetchT(`https://api.dexscreener.com/latest/dex/pairs/base/${vvvDiemPool}`);
-        if (dsRes2.ok) {
-          const dsJson2 = await dsRes2.json();
-          const p2 = parseFloat(dsJson2?.pair?.priceUsd || dsJson2?.pairs?.[0]?.priceUsd);
-          if (Number.isFinite(p2) && p2 > 0) livePrice = p2;
+        if (Number.isFinite(p) && p > 0) {
+          livePrice = p;
+          break;
         }
-      } catch (e2) {}
+      } catch (e) {
+        // try next pool
+      }
     }
 
     // Hand-maintained monthly reference table for DIEM (see DIEM_MONTHLY_HISTORY).
@@ -928,6 +969,8 @@ class DataFeedManager {
     const vvvDiemPool = '0x01271A205e3F37cbfC9B353170D726060E193C0D';
     // The live bar is built ONLY from prices actually observed during the bucket.
     let bucket = null;
+    let inFlight = false;
+    let cancelled = false;
 
     const readPrice = async () => {
       for (const pool of [diemUsdcPool, vvvDiemPool]) {
@@ -945,38 +988,80 @@ class DataFeedManager {
     };
 
     const poll = async () => {
-      const price = await readPrice();
-      // No quote this tick: emit nothing at all (no invented wick, no fake volume).
-      if (price === null) return;
+      if (inFlight || cancelled) return;
+      inFlight = true;
+      try {
+        const price = await readPrice();
+        // No quote this tick: emit nothing at all (no invented wick, no fake volume).
+        if (price === null || cancelled) return;
 
-      const bucketTime = DataFeedManager.getBucketTime(Math.floor(Date.now() / 1000), interval);
-      if (!bucket || bucket.time !== bucketTime) {
-        bucket = { time: bucketTime, open: price, high: price, low: price, close: price };
-      } else {
-        bucket.high = Math.max(bucket.high, price);
-        bucket.low = Math.min(bucket.low, price);
-        bucket.close = price;
+        const bucketTime = DataFeedManager.getBucketTime(Math.floor(Date.now() / 1000), interval);
+        if (!bucket || bucket.time !== bucketTime) {
+          bucket = { time: bucketTime, open: price, high: price, low: price, close: price };
+        } else {
+          bucket.high = Math.max(bucket.high, price);
+          bucket.low = Math.min(bucket.low, price);
+          bucket.close = price;
+        }
+
+        callback({
+          ...bucket,
+          volume: null,             // DexScreener exposes no traded volume for the pair
+          volumeUnavailable: true,
+          isSynthetic: true,        // keeps DIEM excluded from trade alerts, as before
+          color: bucket.close >= bucket.open ? '#089981' : '#f23645'
+        });
+      } finally {
+        inFlight = false;
       }
-
-      callback({
-        ...bucket,
-        volume: null,             // DexScreener exposes no traded volume for the pair
-        volumeUnavailable: true,
-        isSynthetic: true,        // keeps DIEM excluded from trade alerts, as before
-        color: bucket.close >= bucket.open ? '#089981' : '#f23645'
-      });
     };
 
     poll();
     const timer = setInterval(poll, 4000);
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }
+
+  _createSyntheticRelay(targetInterval, callback) {
+    let lastBaseTime = 0;
+    let lastBaseVolume = 0;
+    return (baseCandle) => {
+      const bucketTime = DataFeedManager.getBucketTime(baseCandle.time, targetInterval);
+      let volumeDelta = 0;
+      const baseVol = Number.isFinite(baseCandle.volume) ? baseCandle.volume : 0;
+      if (lastBaseTime === 0) {
+        lastBaseTime = baseCandle.time;
+        lastBaseVolume = baseVol;
+      } else if (baseCandle.time === lastBaseTime) {
+        volumeDelta = Math.max(0, baseVol - lastBaseVolume);
+        lastBaseVolume = baseVol;
+      } else {
+        lastBaseTime = baseCandle.time;
+        lastBaseVolume = baseVol;
+        volumeDelta = baseVol;
+      }
+
+      callback({
+        time: bucketTime,
+        open: baseCandle.open,
+        high: baseCandle.high,
+        low: baseCandle.low,
+        close: baseCandle.close,
+        volume: baseCandle.volume,
+        volumeDelta,
+        isSynthetic: true,
+        color: baseCandle.close >= baseCandle.open ? '#089981' : '#f23645'
+      });
+    };
   }
 
   /**
    * Subscribe to real-time candlestick stream
    */
   subscribeKlines(exchange, marketType, symbol, interval, callback) {
-    const symClean = symbol.toUpperCase().replace('/', '');
+    const symClean = this.normalizeSymbol(symbol);
     if (symClean === 'DIEMUSDT' || symClean === 'DIEM' || exchange === 'dex') {
       return this.subscribeDiem(interval, callback);
     }
@@ -997,7 +1082,7 @@ class DataFeedManager {
           isSynthetic: true
         });
       };
-      return this.subscribeKlines(activeExchange, marketType, symbol, '1m', fallback1mCallback);
+      return this.subscribeKlines(activeExchange, marketType, symClean, '1m', fallback1mCallback);
     }
 
     const gateSynthMap = {
@@ -1008,62 +1093,17 @@ class DataFeedManager {
     };
     if (activeExchange === 'gateio' && gateSynthMap[interval]) {
       const baseInterval = gateSynthMap[interval];
-      const syntheticCallback = (baseCandle) => {
-        const bucketTime = DataFeedManager.getBucketTime(baseCandle.time, interval);
-        callback({
-          time: bucketTime,
-          open: baseCandle.open,
-          high: baseCandle.high,
-          low: baseCandle.low,
-          close: baseCandle.close,
-          volume: baseCandle.volume,
-          isSynthetic: true,
-          color: baseCandle.close >= baseCandle.open ? '#089981' : '#f23645'
-        });
-      };
-      return this.subscribeKlines(activeExchange, marketType, symbol, baseInterval, syntheticCallback);
+      return this.subscribeKlines(activeExchange, marketType, symClean, baseInterval, this._createSyntheticRelay(interval, callback));
     }
 
-    if (['3d', '5d', '2w', '3M', '6M', '1Y', '12M'].includes(interval) || (activeExchange === 'bitstamp' && interval === '1w')) {
-      const isDailyAgg = interval === '3d' || interval === '5d' || (activeExchange === 'bitstamp' && interval === '1w');
+    if (['3d', '5d', '2w', '3M', '6M', '1Y', '12M'].includes(interval)) {
+      const isDailyAgg = interval === '3d' || interval === '5d';
       const isWeeklyAgg = interval === '2w';
-      const baseInterval = (activeExchange === 'bitstamp' || isDailyAgg) ? '1d' : (isWeeklyAgg ? '1w' : '1M');
-
-      let lastBaseTime = 0;
-      let lastBaseVolume = 0;
-      const syntheticCallback = (baseCandle) => {
-        const bucketTime = DataFeedManager.getBucketTime(baseCandle.time, interval);
-        let volumeDelta = 0;
-        if (lastBaseTime === 0) {
-          lastBaseTime = baseCandle.time;
-          lastBaseVolume = baseCandle.volume || 0;
-          volumeDelta = 0;
-        } else if (baseCandle.time === lastBaseTime) {
-          volumeDelta = Math.max(0, (baseCandle.volume || 0) - lastBaseVolume);
-          lastBaseVolume = baseCandle.volume || 0;
-        } else {
-          lastBaseTime = baseCandle.time;
-          lastBaseVolume = baseCandle.volume || 0;
-          volumeDelta = baseCandle.volume || 0;
-        }
-
-        callback({
-          time: bucketTime,
-          open: baseCandle.open,
-          high: baseCandle.high,
-          low: baseCandle.low,
-          close: baseCandle.close,
-          volume: baseCandle.volume,
-          volumeDelta,
-          isSynthetic: true,
-          color: baseCandle.close >= baseCandle.open ? '#089981' : '#f23645'
-        });
-      };
-
-      return this.subscribeKlines(activeExchange, marketType, symbol, baseInterval, syntheticCallback);
+      const baseInterval = isDailyAgg ? '1d' : (isWeeklyAgg ? '1w' : '1M');
+      return this.subscribeKlines(activeExchange, marketType, symClean, baseInterval, this._createSyntheticRelay(interval, callback));
     }
 
-    const subKey = `${activeExchange}_${marketType}_${symbol.toUpperCase()}_${interval}`;
+    const subKey = `${activeExchange}_${marketType}_${symClean}_${interval}`;
 
     if (!this.subscribers.has(subKey)) {
       this.subscribers.set(subKey, new Set());
@@ -1071,22 +1111,55 @@ class DataFeedManager {
     this.subscribers.get(subKey).add(callback);
 
     this.ensureSocketConnection(activeExchange, marketType);
-    this.sendSubscription(activeExchange, marketType, symbol, interval, true);
+    this.sendSubscription(activeExchange, marketType, symClean, interval, true);
 
     return () => {
-      this.unsubscribeKlines(activeExchange, marketType, symbol, interval, callback);
+      this.unsubscribeKlines(activeExchange, marketType, symClean, interval, callback);
     };
   }
 
+  _closeIdleSocket(socketKey) {
+    if (this.pingIntervals.has(socketKey)) {
+      clearInterval(this.pingIntervals.get(socketKey));
+      this.pingIntervals.delete(socketKey);
+    }
+    if (this.reconnectTimers.has(socketKey)) {
+      clearTimeout(this.reconnectTimers.get(socketKey));
+      this.reconnectTimers.delete(socketKey);
+    }
+    this.reconnectAttempts.delete(socketKey);
+    const ws = this.sockets.get(socketKey);
+    if (ws) {
+      this.sockets.delete(socketKey);
+      try { ws.close(); } catch {}
+    }
+  }
+
   unsubscribeKlines(exchange, marketType, symbol, interval, callback) {
-    const subKey = `${exchange}_${marketType}_${symbol.toUpperCase()}_${interval}`;
+    const symClean = this.normalizeSymbol(symbol);
+    const subKey = `${exchange}_${marketType}_${symClean}_${interval}`;
     if (this.subscribers.has(subKey)) {
       const set = this.subscribers.get(subKey);
       set.delete(callback);
       if (set.size === 0) {
         this.subscribers.delete(subKey);
-        this.sendSubscription(exchange, marketType, symbol, interval, false);
+        this.sendSubscription(exchange, marketType, symClean, interval, false);
+        const socketKey = `${exchange}_${marketType}`;
+        const active = this.activeSubscriptions.get(socketKey);
+        if (!active || active.size === 0) {
+          this._closeIdleSocket(socketKey);
+        }
       }
+    }
+  }
+
+  _safeSend(ws, payload) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      ws.send(typeof payload === 'string' ? payload : JSON.stringify(payload));
+      return true;
+    } catch (e) {
+      return false;
     }
   }
 
@@ -1108,8 +1181,11 @@ class DataFeedManager {
       url = `wss://stream.bybit.com/v5/public/${cat}`;
     } else if (exchange === 'gateio') {
       url = 'wss://api.gateio.ws/ws/v4/';
-    } else if (exchange === 'bitstamp') {
-      url = 'wss://ws.bitstamp.net';
+    }
+
+    if (!url) {
+      console.warn(`[DataFeed] Unsupported WebSocket exchange: ${exchange}`);
+      return;
     }
 
     try {
@@ -1121,6 +1197,8 @@ class DataFeedManager {
       }
 
       ws.onopen = () => {
+        if (this.sockets.get(socketKey) !== ws) return;
+        this.reconnectAttempts.set(socketKey, 0);
         console.log(`[DataFeed] Connected to ${socketKey} WebSocket`);
         // Resubscribe all active streams for this socket
         const activeStreams = this.activeSubscriptions.get(socketKey);
@@ -1128,22 +1206,21 @@ class DataFeedManager {
           this.resubscribeAll(exchange, marketType, Array.from(activeStreams));
         }
 
-        // Start ping heartbeat
         if (this.pingIntervals.has(socketKey)) {
           clearInterval(this.pingIntervals.get(socketKey));
+          this.pingIntervals.delete(socketKey);
         }
-        const pingId = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
+        if (exchange === 'bybit' || exchange === 'gateio') {
+          const pingId = setInterval(() => {
+            if (ws.readyState !== WebSocket.OPEN) return;
             if (exchange === 'bybit') {
-              ws.send(JSON.stringify({ op: 'ping' }));
+              this._safeSend(ws, { op: 'ping' });
             } else if (exchange === 'gateio') {
-              ws.send(JSON.stringify({ time: Math.floor(Date.now() / 1000), channel: 'spot.ping' }));
-            } else if (exchange === 'bitstamp') {
-              ws.send(JSON.stringify({ event: 'bts:heartbeat' }));
+              this._safeSend(ws, { time: Math.floor(Date.now() / 1000), channel: 'spot.ping' });
             }
-          }
-        }, 20000);
-        this.pingIntervals.set(socketKey, pingId);
+          }, 20000);
+          this.pingIntervals.set(socketKey, pingId);
+        }
       };
 
       ws.onmessage = (event) => {
@@ -1155,15 +1232,28 @@ class DataFeedManager {
       };
 
       ws.onclose = () => {
-        console.warn(`[DataFeed] Socket closed on ${socketKey}, reconnecting in 3s...`);
+        if (this.sockets.get(socketKey) !== ws) return;
+        this.sockets.delete(socketKey);
         if (this.pingIntervals.has(socketKey)) {
           clearInterval(this.pingIntervals.get(socketKey));
+          this.pingIntervals.delete(socketKey);
         }
+        const active = this.activeSubscriptions.get(socketKey);
+        if (!active || active.size === 0) return;
+
         if (!this.reconnectTimers.has(socketKey)) {
+          const attempts = this.reconnectAttempts.get(socketKey) || 0;
+          this.reconnectAttempts.set(socketKey, attempts + 1);
+          const baseDelay = Math.min(30000, 3000 * Math.pow(2, attempts));
+          const delay = baseDelay + Math.floor(Math.random() * 1000);
+          console.warn(`[DataFeed] Socket closed on ${socketKey}, reconnecting in ${delay}ms...`);
           const t = setTimeout(() => {
             this.reconnectTimers.delete(socketKey);
-            this.ensureSocketConnection(exchange, marketType);
-          }, 3000);
+            const stillActive = this.activeSubscriptions.get(socketKey);
+            if (stillActive && stillActive.size > 0) {
+              this.ensureSocketConnection(exchange, marketType);
+            }
+          }, delay);
           this.reconnectTimers.set(socketKey, t);
         }
       };
@@ -1175,7 +1265,7 @@ class DataFeedManager {
   sendSubscription(exchange, marketType, symbol, interval, isSubscribe) {
     const socketKey = `${exchange}_${marketType}`;
     const ws = this.sockets.get(socketKey);
-    const sym = symbol.toUpperCase().replace('/', '');
+    const sym = this.normalizeSymbol(symbol);
     const exInterval = this.getExchangeInterval(exchange, interval);
 
     let streamName = '';
@@ -1185,12 +1275,11 @@ class DataFeedManager {
     } else if (exchange === 'bybit') {
       streamName = `kline.${exInterval}.${sym}`;
     } else if (exchange === 'gateio') {
-      const gateInterval = this.getExchangeInterval('gateio', interval);
-      const gateSym = sym.includes('_') ? sym : (sym.endsWith('USDT') ? sym.replace('USDT', '_USDT') : (sym === 'BTCUSD' ? 'BTC_USDT' : `${sym}_USDT`));
-      streamName = `${gateInterval}_${gateSym}`;
-    } else if (exchange === 'bitstamp') {
-      streamName = `live_trades_${sym.toLowerCase()}`;
+      const gateSym = DataFeedManager.formatGateioPair(sym);
+      streamName = `${exInterval}_${gateSym}`;
     }
+
+    if (!streamName) return;
 
     const activeSet = this.activeSubscriptions.get(socketKey);
     if (isSubscribe) {
@@ -1202,35 +1291,26 @@ class DataFeedManager {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
     if (exchange === 'binance') {
-      const msg = {
+      this._safeSend(ws, {
         method: isSubscribe ? 'SUBSCRIBE' : 'UNSUBSCRIBE',
         params: [streamName],
         id: ++this.subIdCounter
-      };
-      ws.send(JSON.stringify(msg));
+      });
     } else if (exchange === 'bybit') {
-      const msg = {
+      this._safeSend(ws, {
         op: isSubscribe ? 'subscribe' : 'unsubscribe',
         args: [streamName]
-      };
-      ws.send(JSON.stringify(msg));
+      });
     } else if (exchange === 'gateio') {
       const parts = streamName.split('_');
       const inv = parts[0];
       const s = parts.slice(1).join('_');
-      const msg = {
+      this._safeSend(ws, {
         time: Math.floor(Date.now() / 1000),
         channel: 'spot.candlesticks',
         event: isSubscribe ? 'subscribe' : 'unsubscribe',
         payload: [inv, s]
-      };
-      ws.send(JSON.stringify(msg));
-    } else if (exchange === 'bitstamp') {
-      const msg = {
-        event: isSubscribe ? 'bts:subscribe' : 'bts:unsubscribe',
-        data: { channel: streamName }
-      };
-      ws.send(JSON.stringify(msg));
+      });
     }
   }
 
@@ -1240,33 +1320,27 @@ class DataFeedManager {
     if (!ws || ws.readyState !== WebSocket.OPEN || streamList.length === 0) return;
 
     if (exchange === 'binance') {
-      const msg = {
+      this._safeSend(ws, {
         method: 'SUBSCRIBE',
         params: streamList,
         id: ++this.subIdCounter
-      };
-      ws.send(JSON.stringify(msg));
+      });
     } else if (exchange === 'bybit') {
-      const msg = {
+      this._safeSend(ws, {
         op: 'subscribe',
         args: streamList
-      };
-      ws.send(JSON.stringify(msg));
+      });
     } else if (exchange === 'gateio') {
       streamList.forEach((st) => {
         const parts = st.split('_');
         const inv = parts[0];
         const s = parts.slice(1).join('_');
-        ws.send(JSON.stringify({
+        this._safeSend(ws, {
           time: Math.floor(Date.now() / 1000),
           channel: 'spot.candlesticks',
           event: 'subscribe',
           payload: [inv, s]
-        }));
-      });
-    } else if (exchange === 'bitstamp') {
-      streamList.forEach((ch) => {
-        ws.send(JSON.stringify({ event: 'bts:subscribe', data: { channel: ch } }));
+        });
       });
     }
   }
@@ -1278,9 +1352,9 @@ class DataFeedManager {
       if (exchange === 'binance') {
         if (msg.e === 'kline' && msg.k) {
           const k = msg.k;
-          const symbol = msg.s;
+          const symbol = this.normalizeSymbol(msg.s);
           const interval = k.i;
-          const subKey = `${exchange}_${marketType}_${symbol.toUpperCase()}_${interval}`;
+          const subKey = `${exchange}_${marketType}_${symbol}_${interval}`;
 
           const open = parseFloat(k.o);
           const high = parseFloat(k.h);
@@ -1308,7 +1382,7 @@ class DataFeedManager {
         if (msg.topic && msg.topic.startsWith('kline.') && msg.data) {
           const parts = msg.topic.split('.');
           const interval = parts[1];
-          const symbol = parts[2];
+          const symbol = this.normalizeSymbol(parts[2]);
 
           // Map interval back
           let stdInterval = '15m';
@@ -1327,7 +1401,7 @@ class DataFeedManager {
           else if (interval === 'W') stdInterval = '1w';
           else if (interval === 'M') stdInterval = '1M';
 
-          const subKey = `${exchange}_${marketType}_${symbol.toUpperCase()}_${stdInterval}`;
+          const subKey = `${exchange}_${marketType}_${symbol}_${stdInterval}`;
           const k = msg.data[0];
           if (k) {
             const open = parseFloat(k.open);
@@ -1358,10 +1432,11 @@ class DataFeedManager {
           const k = msg.result;
           const parts = (k.n || '').split('_');
           const inv = parts[0];
-          const gateSym = parts.slice(1).join('_');
+          const gateSym = parts.slice(1).join('_').toUpperCase();
 
           let stdInterval = inv;
-          if (inv === '7d') stdInterval = '1w';
+          if (inv === '10s') stdInterval = '1s';
+          else if (inv === '7d') stdInterval = '1w';
           else if (inv === '30d') stdInterval = '1M';
 
           const open = parseFloat(k.o);
@@ -1381,41 +1456,17 @@ class DataFeedManager {
             color: close >= open ? '#089981' : '#f23645'
           };
 
-          const targetKeys = [
-            `gateio_${marketType}_${gateSym.toUpperCase()}_${stdInterval}`,
-            `gateio_${marketType}_BTCUSD_${stdInterval}`
-          ];
+          const targetKeys = new Set([
+            `gateio_${marketType}_${gateSym}_${stdInterval}`,
+            `gateio_${marketType}_${gateSym.replace(/_/g, '')}_${stdInterval}`
+          ]);
+          if (gateSym === 'BTC_USDT') {
+            targetKeys.add(`gateio_${marketType}_BTCUSD_${stdInterval}`);
+          }
 
           targetKeys.forEach((key) => {
             const callbacks = this.subscribers.get(key);
             if (callbacks) {
-              callbacks.forEach((cb) => {
-                try { cb(candle); } catch (e) {}
-              });
-            }
-          });
-        }
-      } else if (exchange === 'bitstamp') {
-        if (msg.event === 'trade' && msg.data) {
-          const trade = msg.data;
-          const price = parseFloat(trade.price);
-          const amount = parseFloat(trade.amount || 0);
-          const tradeTime = parseInt(trade.timestamp, 10);
-          this.subscribers.forEach((callbacks, subKey) => {
-            if (subKey.startsWith('bitstamp_')) {
-              const parts = subKey.split('_');
-              const interval = parts[3] || '1d';
-              const bucketTime = DataFeedManager.getBucketTime(tradeTime, interval);
-              const candle = {
-                time: bucketTime,
-                open: price,
-                high: price,
-                low: price,
-                close: price,
-                volume: amount,
-                isClosed: false,
-                color: '#089981'
-              };
               callbacks.forEach((cb) => {
                 try { cb(candle); } catch (e) {}
               });
