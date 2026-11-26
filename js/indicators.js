@@ -96,32 +96,36 @@ class IndicatorsEngine {
       return { upper, middle, lower };
     }
 
-    const smaList = this.calculateSMA(data, period, source);
-    const smaMap = new Map();
-    smaList.forEach((item) => smaMap.set(item.time, item.value));
     const vals = this.finiteSeries(data, source);
+    let sum = 0;
+    let filled = 0;
 
-    for (let i = period - 1; i < data.length; i++) {
-      const time = data[i].time;
-      const ma = smaMap.get(time);
-      if (ma === undefined) continue;
-
-      let varianceSum = 0;
-      let usable = true;
-      for (let j = 0; j < period; j++) {
-        const v = vals[i - j];
-        if (!Number.isFinite(v)) {
-          usable = false;
-          break;
-        }
-        varianceSum += Math.pow(v - ma, 2);
+    for (let i = 0; i < data.length; i++) {
+      const val = vals[i];
+      if (!Number.isFinite(val)) {
+        sum = 0;
+        filled = 0;
+        continue;
       }
-      if (!usable) continue;
-      const stdev = Math.sqrt(varianceSum / period);
-
-      upper.push({ time, value: ma + mult * stdev });
-      middle.push({ time, value: ma });
-      lower.push({ time, value: ma - mult * stdev });
+      sum += val;
+      filled++;
+      if (filled > period) {
+        sum -= vals[i - period];
+        filled = period;
+      }
+      if (filled >= period) {
+        const ma = sum / period;
+        let varianceSum = 0;
+        for (let j = 0; j < period; j++) {
+          const diff = vals[i - j] - ma;
+          varianceSum += diff * diff;
+        }
+        const stdev = Math.sqrt(varianceSum / period);
+        const time = data[i].time;
+        upper.push({ time, value: ma + mult * stdev });
+        middle.push({ time, value: ma });
+        lower.push({ time, value: ma - mult * stdev });
+      }
     }
 
     return { upper, middle, lower };
@@ -144,12 +148,21 @@ class IndicatorsEngine {
       return 100 - 100 / (1 + gain / loss);
     };
 
+    let firstValid = -1;
+    for (let i = 1; i < vals.length; i++) {
+      if (Number.isFinite(vals[i]) && Number.isFinite(vals[i - 1])) {
+        firstValid = i;
+        break;
+      }
+    }
+    if (firstValid === -1 || vals.length - firstValid < period) return results;
+
     let avgGain = 0;
     let avgLoss = 0;
+    const seedEnd = firstValid + period - 1;
 
-    for (let i = 1; i <= period; i++) {
+    for (let i = firstValid; i <= seedEnd; i++) {
       const change = vals[i] - vals[i - 1];
-      if (!Number.isFinite(change)) continue;
       if (change > 0) avgGain += change;
       else avgLoss += Math.abs(change);
     }
@@ -157,9 +170,9 @@ class IndicatorsEngine {
     avgGain /= period;
     avgLoss /= period;
 
-    results.push({ time: data[period].time, value: rsiFrom(avgGain, avgLoss) });
+    results.push({ time: data[seedEnd].time, value: rsiFrom(avgGain, avgLoss) });
 
-    for (let i = period + 1; i < data.length; i++) {
+    for (let i = seedEnd + 1; i < data.length; i++) {
       const change = vals[i] - vals[i - 1];
       if (Number.isFinite(change)) {
         const gain = change > 0 ? change : 0;
@@ -357,7 +370,7 @@ class IndicatorsEngine {
   }
 
   /**
-   * Gaussian Channel (John Ehlers 4-Pole Gaussian Filter with Volatility Bands)
+   * Gaussian Channel (John Ehlers 1..4-Pole Gaussian Filter with Volatility Bands)
    * Produces an ultra-smooth, low-lag trend filter and dynamic volatility envelope.
    */
   static calculateGaussianChannel(candles, period = 20, poles = 4, mult = 1.414) {
@@ -369,31 +382,64 @@ class IndicatorsEngine {
       return { upper, middle, lower };
     }
 
+    const p = Math.max(1, Math.min(4, Math.round(poles || 4)));
     const w = (2 * Math.PI) / period;
-    const beta = (1 - Math.cos(w)) / (Math.pow(2, 1 / poles) - 1);
+    const beta = (1 - Math.cos(w)) / (Math.pow(2, 1 / p) - 1);
     const alpha = -beta + Math.sqrt(beta * beta + 2 * beta);
+    const oma = 1 - alpha; // one minus alpha
 
-    const a1 = 4 * (1 - alpha);
-    const a2 = -6 * Math.pow(1 - alpha, 2);
-    const a3 = 4 * Math.pow(1 - alpha, 3);
-    const a4 = -Math.pow(1 - alpha, 4);
-    const alphaPoles = Math.pow(alpha, 4);
+    const c0 = Math.pow(alpha, p);
+    let a1 = 0, a2 = 0, a3 = 0, a4 = 0;
+    if (p === 1) {
+      a1 = oma;
+    } else if (p === 2) {
+      a1 = 2 * oma;
+      a2 = -oma * oma;
+    } else if (p === 3) {
+      a1 = 3 * oma;
+      a2 = -3 * oma * oma;
+      a3 = Math.pow(oma, 3);
+    } else {
+      a1 = 4 * oma;
+      a2 = -6 * oma * oma;
+      a3 = 4 * Math.pow(oma, 3);
+      a4 = -Math.pow(oma, 4);
+    }
 
     const filt = new Array(candles.length).fill(0);
     const trFilt = new Array(candles.length).fill(0);
+    let lastSrc = NaN;
+    let lastTr = NaN;
+    let lastPrevClose = NaN;
+    let validStart = -1;
 
     for (let i = 0; i < candles.length; i++) {
       const c = candles[i];
-      const src = (c.high + c.low + c.close) / 3;
-      const prevClose = i > 0 ? candles[i - 1].close : c.open;
-      const tr = Math.max(c.high - c.low, Math.abs(c.high - prevClose), Math.abs(c.low - prevClose));
+      const rawSrc = (c.high + c.low + c.close) / 3;
+      const src = Number.isFinite(rawSrc) ? rawSrc : lastSrc;
+      const prevC = Number.isFinite(lastPrevClose) ? lastPrevClose : c.open;
+      const rawTr = Math.max(c.high - c.low, Math.abs(c.high - prevC), Math.abs(c.low - prevC));
+      const tr = Number.isFinite(rawTr) ? rawTr : lastTr;
+      if (Number.isFinite(c.close)) lastPrevClose = c.close;
 
-      if (i < 4) {
+      if (!Number.isFinite(src) || !Number.isFinite(tr)) continue;
+      lastSrc = src;
+      lastTr = tr;
+      if (validStart === -1) validStart = i;
+
+      const validAge = i - validStart;
+      if (validAge < p) {
         filt[i] = src;
         trFilt[i] = tr;
       } else {
-        filt[i] = alphaPoles * src + a1 * filt[i - 1] + a2 * filt[i - 2] + a3 * filt[i - 3] + a4 * filt[i - 4];
-        trFilt[i] = alphaPoles * tr + a1 * trFilt[i - 1] + a2 * trFilt[i - 2] + a3 * trFilt[i - 3] + a4 * trFilt[i - 4];
+        filt[i] = c0 * src + a1 * filt[i - 1]
+          + (p >= 2 ? a2 * filt[i - 2] : 0)
+          + (p >= 3 ? a3 * filt[i - 3] : 0)
+          + (p >= 4 ? a4 * filt[i - 4] : 0);
+        trFilt[i] = c0 * tr + a1 * trFilt[i - 1]
+          + (p >= 2 ? a2 * trFilt[i - 2] : 0)
+          + (p >= 3 ? a3 * trFilt[i - 3] : 0)
+          + (p >= 4 ? a4 * trFilt[i - 4] : 0);
       }
 
       const bandWidth = mult * trFilt[i];
@@ -408,20 +454,41 @@ class IndicatorsEngine {
   /**
    * Commodity Channel Index (CCI)
    */
-  static calculateCCI(candles, period = 20, source = 'close') {
+  static calculateCCI(candles, period = 20, source = 'hlc3') {
     const results = [];
     if (!candles || candles.length < period) return results;
 
+    let lastVal = NaN;
     const tpList = candles.map((c) => {
-      const val = typeof c === 'number' ? c : (source === 'close' ? c.close : (c.high + c.low + c.close) / 3);
+      let raw;
+      if (typeof c === 'number') {
+        raw = c;
+      } else if (source === 'hlc3') {
+        raw = (c.high + c.low + c.close) / 3;
+      } else if (source === 'hl2') {
+        raw = (c.high + c.low) / 2;
+      } else if (source === 'ohlc4') {
+        raw = (c.open + c.high + c.low + c.close) / 4;
+      } else {
+        raw = c[source];
+      }
+      const val = Number.isFinite(raw) ? raw : lastVal;
+      if (Number.isFinite(val)) lastVal = val;
       return { time: c.time, val };
     });
 
     for (let i = period - 1; i < candles.length; i++) {
       let sum = 0;
+      let valid = true;
       for (let j = 0; j < period; j++) {
-        sum += tpList[i - j].val;
+        const v = tpList[i - j].val;
+        if (!Number.isFinite(v)) {
+          valid = false;
+          break;
+        }
+        sum += v;
       }
+      if (!valid) continue;
       const mean = sum / period;
 
       let devSum = 0;
@@ -524,7 +591,7 @@ class IndicatorsEngine {
         sum += Math.abs(arr[idx - j] - hl2);
       }
       const ratio = sum / range;
-      return 1 + (Math.log(ratio > 0 ? ratio : 1) / Math.log(length));
+      return 1 + (Math.log(ratio > 1 ? ratio : 1) / Math.log(length));
     };
 
     const closes = candles.map((c) => c.close);
@@ -548,21 +615,19 @@ class IndicatorsEngine {
       const fdHigh = calcFD(highs, i, 20);
       const fdLow = calcFD(lows, i, 20);
 
-      // Harmonic Pattern Check
+      // Harmonic Pattern Check (i >= 25 guarantees i >= 4)
       let harmonicPattern = false;
-      if (i >= 4) {
-        const xab = Math.abs(highs[i - 3] - lows[i - 4]);
-        const abc = Math.abs(lows[i - 2] - highs[i - 3]);
-        const bcd = Math.abs(highs[i - 1] - lows[i - 2]);
-        const xad = Math.abs(closes[i] - lows[i - 4]);
-        if (xab > 0 && abc > 0) {
-          const abRatio = abc / xab;
-          const bcRatio = bcd / abc;
-          const xdRatio = xad / xab;
-          harmonicPattern = abRatio > fib2 && abRatio < fib3 &&
-                            bcRatio > fib1 && bcRatio < fib2 &&
-                            xdRatio > fib2 && xdRatio < fib3;
-        }
+      const xab = Math.abs(highs[i - 3] - lows[i - 4]);
+      const abc = Math.abs(lows[i - 2] - highs[i - 3]);
+      const bcd = Math.abs(highs[i - 1] - lows[i - 2]);
+      const xad = Math.abs(closes[i] - lows[i - 4]);
+      if (xab > 0 && abc > 0) {
+        const abRatio = abc / xab;
+        const bcRatio = bcd / abc;
+        const xdRatio = xad / xab;
+        harmonicPattern = abRatio > fib2 && abRatio < fib3 &&
+                          bcRatio > fib1 && bcRatio < fib2 &&
+                          xdRatio > fib2 && xdRatio < fib3;
       }
 
       const oscVal = ((m - s) / a) + ((r - 50) / 10) + (c / 100) + (fdClose - fdHigh);
@@ -645,7 +710,7 @@ class IndicatorsEngine {
       const vVal = vibMap.get(time) ?? 50;
       const aVal = atrMap.get(time) || (c.close * 0.02);
 
-      const vol = (aVal / c.close) * 100;
+      const vol = c.close > 0 ? (aVal / c.close) * 100 : 2;
       const weightEnergy = Math.max(0.3, Math.min(0.7, 0.5 + (vol - 2) / 16));
       const weightFreq = (1 - weightEnergy) / 2;
       const weightVib = weightFreq;
@@ -680,47 +745,66 @@ class IndicatorsEngine {
   }
 
   /**
-   * Directional Movement Index (DMI / +DI / -DI / dmiNorm)
+   * Directional Movement Index (DMI / +DI / -DI / ADX / dmiNorm)
    */
-  static calculateDMI(candles, period = 14) {
+  static calculateDMI(candles, period = 14, adxSmooth = 14) {
     if (!candles || candles.length < period + 1) return [];
 
-    const tr = [], plusDM = [], minusDM = [];
-    for (let i = 0; i < candles.length; i++) {
-      if (i === 0) {
-        tr.push(candles[i].high - candles[i].low);
-        plusDM.push(0);
-        minusDM.push(0);
-      } else {
-        const c = candles[i], p = candles[i - 1];
-        const hl = c.high - c.low;
-        const hc = Math.abs(c.high - p.close);
-        const lc = Math.abs(c.low - p.close);
-        tr.push(Math.max(hl, hc, lc));
+    const tr = new Array(candles.length).fill(0);
+    const plusDM = new Array(candles.length).fill(0);
+    const minusDM = new Array(candles.length).fill(0);
+    for (let i = 1; i < candles.length; i++) {
+      const c = candles[i], p = candles[i - 1];
+      const hl = c.high - c.low;
+      const hc = Math.abs(c.high - p.close);
+      const lc = Math.abs(c.low - p.close);
+      const tVal = Math.max(hl, hc, lc);
+      tr[i] = Number.isFinite(tVal) ? tVal : 0;
 
-        const up = c.high - p.high;
-        const down = p.low - c.low;
-        plusDM.push((up > down && up > 0) ? up : 0);
-        minusDM.push((down > up && down > 0) ? down : 0);
-      }
+      const up = c.high - p.high;
+      const down = p.low - c.low;
+      plusDM[i] = (Number.isFinite(up) && Number.isFinite(down) && up > down && up > 0) ? up : 0;
+      minusDM[i] = (Number.isFinite(up) && Number.isFinite(down) && down > up && down > 0) ? down : 0;
     }
 
     let sTR = 0, sPlus = 0, sMinus = 0;
-    for (let i = 0; i < period; i++) {
-      sTR += tr[i]; sPlus += plusDM[i]; sMinus += minusDM[i];
+    for (let i = 1; i <= period; i++) {
+      sTR += tr[i];
+      sPlus += plusDM[i];
+      sMinus += minusDM[i];
     }
-    sTR /= period; sPlus /= period; sMinus /= period;
 
     const result = [];
-    for (let i = period; i < candles.length; i++) {
-      sTR = (sTR * (period - 1) + tr[i]) / period;
-      sPlus = (sPlus * (period - 1) + plusDM[i]) / period;
-      sMinus = (sMinus * (period - 1) + minusDM[i]) / period;
+    const smoothLen = Math.max(1, adxSmooth || period);
+    let dxSum = 0;
+    let dxCount = 0;
+    let adx = 0;
 
+    const pushPoint = (idx) => {
       const plusDI = sTR === 0 ? 0 : (sPlus / sTR) * 100;
       const minusDI = sTR === 0 ? 0 : (sMinus / sTR) * 100;
+      const diSum = plusDI + minusDI;
+      const dx = diSum === 0 ? 0 : (Math.abs(plusDI - minusDI) / diSum) * 100;
+
+      dxCount++;
+      if (dxCount <= smoothLen) {
+        dxSum += dx;
+        adx = dxSum / dxCount;
+      } else {
+        adx = (adx * (smoothLen - 1) + dx) / smoothLen;
+      }
+
       const dmiNorm = (plusDI - minusDI + 100) / 2;
-      result.push({ time: candles[i].time, plusDI, minusDI, dmiNorm });
+      result.push({ time: candles[idx].time, plusDI, minusDI, adx, dmiNorm });
+    };
+
+    pushPoint(period);
+
+    for (let i = period + 1; i < candles.length; i++) {
+      sTR = sTR - sTR / period + tr[i];
+      sPlus = sPlus - sPlus / period + plusDM[i];
+      sMinus = sMinus - sMinus / period + minusDM[i];
+      pushPoint(i);
     }
     return result;
   }
@@ -746,7 +830,7 @@ class IndicatorsEngine {
    * BTC Confluence Indicator with Pi Cycle 2
    */
   static calculateBtcConfluencePiCycle(candles, params = {}) {
-    if (!candles || candles.length < 50) {
+    if (!candles || candles.length < 35) {
       return { combined: [], piCycle: [], positionSize: [], signals: [] };
     }
 
@@ -766,44 +850,33 @@ class IndicatorsEngine {
     const stochResult = this.calculateStochastic(candles, 14, 1, 1);
     const stochMap = new Map(stochResult.k.map((x) => [x.time, x.value]));
 
-    // 4. StochRSI on price
-    const closes = candles.map((c) => c.close);
-    const stochRsiMap = new Map();
-    for (let i = 13; i < candles.length; i++) {
-      let hh = -Infinity, ll = Infinity;
-      for (let j = 0; j < 14; j++) {
-        if (closes[i - j] > hh) hh = closes[i - j];
-        if (closes[i - j] < ll) ll = closes[i - j];
-      }
-      const diff = hh - ll;
-      const val = diff === 0 ? 50 : ((closes[i] - ll) / diff) * 100;
-      stochRsiMap.set(candles[i].time, val);
-    }
+    // 4. Real StochRSI (14, 14, 3, 3)
+    const stochRsiResult = this.calculateStochRSI(candles, 14, 14, 3, 3);
+    const stochRsiMap = new Map(stochRsiResult.k.map((x) => [x.time, x.value]));
 
     // 5. DMI (14)
     const dmiList = this.calculateDMI(candles, 14);
     const dmiMap = new Map(dmiList.map((x) => [x.time, x.dmiNorm]));
 
-    // 6. KDJ
+    // 6. KDJ (O(n) sliding window for 9-bar %K and 3-bar %D)
     const kdjNormMap = new Map();
     const stochValues = stochResult.k;
-    for (let i = 11; i < stochValues.length; i++) {
-      let sumK = 0;
-      for (let j = 0; j < 9; j++) sumK += stochValues[i - j].value;
-      const kVal = sumK / 9;
-
-      let sumPrevK = 0;
-      for (let j = 1; j <= 9; j++) sumPrevK += stochValues[i - j].value;
-      const prevK = sumPrevK / 9;
-
-      let sumPrev2K = 0;
-      for (let j = 2; j <= 10; j++) sumPrev2K += stochValues[i - j].value;
-      const prev2K = sumPrev2K / 9;
-
-      const dVal = (kVal + prevK + prev2K) / 3;
-      const jVal = 3 * kVal - 2 * dVal;
-      const norm = Math.max(0, Math.min(100, (jVal + 100) / 2));
-      kdjNormMap.set(stochValues[i].time, norm);
+    if (stochValues.length >= 11) {
+      let sum9 = 0;
+      const kVals = new Array(stochValues.length);
+      for (let i = 0; i < stochValues.length; i++) {
+        sum9 += stochValues[i].value;
+        if (i >= 9) sum9 -= stochValues[i - 9].value;
+        if (i >= 8) {
+          kVals[i] = sum9 / 9;
+          if (i >= 10) {
+            const dVal = (kVals[i] + kVals[i - 1] + kVals[i - 2]) / 3;
+            const jVal = 3 * kVals[i] - 2 * dVal;
+            const norm = Math.max(0, Math.min(100, (jVal + 100) / 2));
+            kdjNormMap.set(stochValues[i].time, norm);
+          }
+        }
+      }
     }
 
     // 7. A/D
@@ -825,9 +898,8 @@ class IndicatorsEngine {
     const p350 = Math.max(10, Math.round(350 / timeframeMultiplier));
     const p111 = Math.max(5, Math.round(111 / timeframeMultiplier));
     const ma350Raw = this.calculateSMA(candles, p350, 'close');
-    const ma350List = ma350Raw.map((x) => ({ time: x.time, value: x.value * 2 }));
+    const ma350Map = new Map(ma350Raw.map((x) => [x.time, x.value * 2]));
     const ma111List = this.calculateSMA(candles, p111, 'close');
-    const ma350Map = new Map(ma350List.map((x) => [x.time, x.value]));
     const ma111Map = new Map(ma111List.map((x) => [x.time, x.value]));
 
     const combined = [];
@@ -838,7 +910,7 @@ class IndicatorsEngine {
     let prevMa111 = null, prevMa350 = null;
     let prevCombined = 50;
 
-    const startIdx = Math.max(p350, 30);
+    const startIdx = 30;
     for (let i = startIdx; i < candles.length; i++) {
       const c = candles[i];
       const time = c.time;
@@ -846,7 +918,7 @@ class IndicatorsEngine {
       const r = rsiMap.get(time) ?? 50;
       const m = macdMap.get(time) ?? 0;
       const s = sigMap.get(time) ?? 0;
-      const macdNorm = ((m - s) / c.close) * 1000 + 50;
+      const macdNorm = c.close > 0 ? ((m - s) / c.close) * 1000 + 50 : 50;
       const st = stochMap.get(time) ?? 50;
       const sr = stochRsiMap.get(time) ?? 50;
       const dm = dmiMap.get(time) ?? 50;
@@ -861,20 +933,24 @@ class IndicatorsEngine {
                          kj * 0.15 +
                          ad * 0.10);
 
-      const m111 = ma111Map.get(time) || c.close;
-      const m350 = ma350Map.get(time) || (c.close * 2);
-      const piRatio = m350 === 0 ? 1 : m111 / m350;
-      const piNormalized = (piRatio - 0.9) * 100;
+      const m111 = ma111Map.get(time);
+      const m350 = ma350Map.get(time);
+      const hasPiCycle = m111 !== undefined && m350 !== undefined && m350 > 0;
+      const piRatio = hasPiCycle ? (m111 / m350) : 1;
+      const piNormalized = hasPiCycle ? ((piRatio - 0.9) * 100) : 50;
 
-      const compVal = Math.max(0, Math.min(100, baseValue * 0.8 + piNormalized * 0.2));
+      const rawCombined = hasPiCycle ? (baseValue * 0.8 + piNormalized * 0.2) : baseValue;
+      const compVal = Math.max(0, Math.min(100, rawCombined));
       combined.push({ time, value: compVal });
-      piCycle.push({ time, value: piNormalized });
+      if (hasPiCycle) {
+        piCycle.push({ time, value: piNormalized });
+      }
 
-      const riskScore = Math.max(compVal, (piRatio - 1) * 200);
+      const riskScore = hasPiCycle ? Math.max(compVal, (piRatio - 1) * 200) : compVal;
 
-      // Pi Cycle cross signals
+      // Pi Cycle cross signals (only when both MAs exist)
       let piTop = false, piBottom = false;
-      if (prevMa111 !== null && prevMa350 !== null) {
+      if (hasPiCycle && prevMa111 !== null && prevMa350 !== null) {
         piTop = prevMa111 <= prevMa350 && m111 > m350;
         piBottom = prevMa111 >= prevMa350 && m111 < m350;
       }
@@ -897,8 +973,10 @@ class IndicatorsEngine {
         signals.push({ time, type: 'SHORT', value: compVal, price: c.close, size: posSize });
       }
 
-      prevMa111 = m111;
-      prevMa350 = m350;
+      if (hasPiCycle) {
+        prevMa111 = m111;
+        prevMa350 = m350;
+      }
       prevCombined = compVal;
     }
 
@@ -972,9 +1050,14 @@ class VolumeProfileEngine {
 
     for (let i = 0; i < candles.length; i++) {
       const c = candles[i];
+      if (!Number.isFinite(c.low) || !Number.isFinite(c.high) || !Number.isFinite(c.open) || !Number.isFinite(c.close)) {
+        continue;
+      }
       if (c.low < minPrice) minPrice = c.low;
       if (c.high > maxPrice) maxPrice = c.high;
-      totalVolume += (c.volume > 0 ? c.volume : 0);
+      if (Number.isFinite(c.volume) && c.volume > 0) {
+        totalVolume += c.volume;
+      }
     }
 
     if (!isFinite(minPrice) || !isFinite(maxPrice) || maxPrice <= minPrice) {
@@ -1009,7 +1092,10 @@ class VolumeProfileEngine {
     // Distribute candle volumes into price bins
     for (let i = 0; i < candles.length; i++) {
       const c = candles[i];
-      const vol = (c.volume !== undefined && c.volume > 0) ? c.volume : 0;
+      if (!Number.isFinite(c.low) || !Number.isFinite(c.high) || !Number.isFinite(c.open) || !Number.isFinite(c.close)) {
+        continue;
+      }
+      const vol = (Number.isFinite(c.volume) && c.volume > 0) ? c.volume : 0;
       if (vol === 0) continue;
       const range = c.high - c.low;
 
@@ -1074,10 +1160,6 @@ class VolumeProfileEngine {
         currentVAVolume += downVol;
         bins[downIdx].isInVA = true;
         downIdx--;
-      } else if (upIdx < rowCount) {
-        currentVAVolume += upVol;
-        bins[upIdx].isInVA = true;
-        upIdx++;
       } else {
         break;
       }
@@ -1176,20 +1258,21 @@ class VolumeProfileEngine {
         });
       }
 
-      // Initial Balance tracking (first 1 hour = brackets 0 and 1: 'A' and 'B')
+      // Initial Balance tracking (first 1 hour = elapsedSec < 3600)
       let ibHigh = -Infinity;
       let ibLow = Infinity;
 
-      // Group candle into 30-min bracket
+      // Group candle into bracket
       const bracketSeconds = bracketMinutes * 60;
       for (let i = 0; i < sCandles.length; i++) {
         const c = sCandles[i];
+        if (!Number.isFinite(c.low) || !Number.isFinite(c.high) || !Number.isFinite(c.time)) continue;
         const elapsedSec = Math.max(0, c.time - sess.sessionStart);
         const bracketIndex = Math.min(LETTERS.length - 1, Math.floor(elapsedSec / bracketSeconds));
         const letter = LETTERS[bracketIndex] || '•';
 
-        // Update Initial Balance if in first 1 hour (brackets A & B)
-        if (bracketIndex <= 1) {
+        // Update Initial Balance if in first 1 hour
+        if (elapsedSec < 3600) {
           if (c.high > ibHigh) ibHigh = c.high;
           if (c.low < ibLow) ibLow = c.low;
         }
@@ -1240,10 +1323,6 @@ class VolumeProfileEngine {
           currentTPO += downCount;
           rows[downR].isInVA = true;
           downR--;
-        } else if (upR < rowCount) {
-          currentTPO += upCount;
-          rows[upR].isInVA = true;
-          upR++;
         } else {
           break;
         }
@@ -1264,20 +1343,6 @@ class VolumeProfileEngine {
         }
       }
 
-      // Naked POC (NPOC) check:
-      // Does any subsequent session trade through this session's pocPrice?
-      let isNaked = true;
-      for (let nextS = sIdx + 1; nextS < allSessionList.length; nextS++) {
-        const nextCandles = allSessionList[nextS].candles;
-        for (let k = 0; k < nextCandles.length; k++) {
-          if (pocPrice >= nextCandles[k].low && pocPrice <= nextCandles[k].high) {
-            isNaked = false;
-            break;
-          }
-        }
-        if (!isNaked) break;
-      }
-
       sessionResults.push({
         dayKey: sess.dayKey,
         sessionStart: sess.sessionStart,
@@ -1289,9 +1354,41 @@ class VolumeProfileEngine {
         vah: { price: vahPrice, index: vahRowIdx },
         val: { price: valPrice, index: valRowIdx },
         ib: { high: isFinite(ibHigh) ? ibHigh : null, low: isFinite(ibLow) ? ibLow : null },
-        isNakedPOC: isNaked,
-        totalTPO
+        isNakedPOC: true,
+        totalTPO,
+        _candles: sCandles
       });
+    }
+
+    // Reverse suffix-min/max pass to resolve Naked POC (NPOC) in O(S) for non-overlapping sessions
+    let futureMinLow = Infinity;
+    let futureMaxHigh = -Infinity;
+    for (let i = sessionResults.length - 1; i >= 0; i--) {
+      const sr = sessionResults[i];
+      const pocPrice = sr.poc.price;
+      let isNaked = true;
+
+      if (pocPrice >= futureMinLow && pocPrice <= futureMaxHigh) {
+        for (let nextS = i + 1; nextS < sessionResults.length; nextS++) {
+          const nextSr = sessionResults[nextS];
+          if (pocPrice < nextSr.minPrice || pocPrice > nextSr.maxPrice) continue;
+          const nextCandles = nextSr._candles;
+          for (let k = 0; k < nextCandles.length; k++) {
+            if (pocPrice >= nextCandles[k].low && pocPrice <= nextCandles[k].high) {
+              isNaked = false;
+              break;
+            }
+          }
+          if (!isNaked) break;
+        }
+      }
+
+      sr.isNakedPOC = isNaked;
+      if (sr.minPrice < futureMinLow) futureMinLow = sr.minPrice;
+      if (sr.maxPrice > futureMaxHigh) futureMaxHigh = sr.maxPrice;
+    }
+    for (let i = 0; i < sessionResults.length; i++) {
+      delete sessionResults[i]._candles;
     }
 
     return sessionResults;

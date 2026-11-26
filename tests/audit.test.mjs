@@ -169,3 +169,94 @@ test('Suite B: DataFeedManager symbol normalization, Gate.io/Bybit fixes, and WS
   const bybitUrl = fetchCalls.find((u) => u.includes('api.bybit.com'));
   assert.ok(bybitUrl && bybitUrl.includes('category=linear') && bybitUrl.includes('limit=1000'), bybitUrl);
 });
+
+test('Suite C: IndicatorsEngine & VolumeProfileEngine math, NaN resilience, and TPO NPOC', () => {
+  const ctx = createMockContext();
+  loadScript(ctx, 'js/indicators.js');
+  const IE = ctx.IndicatorsEngine;
+  const VPE = ctx.VolumeProfileEngine;
+
+  const baseCandles = Array.from({ length: 100 }, (_, i) => {
+    const t = 1700000000 + i * 86400;
+    const p = 100 + Math.sin(i / 4) * 10 + i * 0.2;
+    return { time: t, open: p - 0.5, high: p + 1.5, low: p - 1.5, close: p, volume: 1000 + i * 10 };
+  });
+
+  // 1. RSI with 5 leading NaNs matches clean slice
+  const leadingNaNs = Array.from({ length: 5 }, (_, i) => ({
+    time: 1699000000 + i * 86400, open: NaN, high: NaN, low: NaN, close: NaN, volume: 0
+  }));
+  const rsiWithNaNs = IE.calculateRSI([...leadingNaNs, ...baseCandles.slice(0, 35)], 14);
+  const rsiClean = IE.calculateRSI(baseCandles.slice(0, 35), 14);
+  assert.equal(rsiWithNaNs.length, rsiClean.length);
+  for (let i = 0; i < rsiClean.length; i++) {
+    assert.ok(Number.isFinite(rsiWithNaNs[i].value));
+    assert.ok(Math.abs(rsiWithNaNs[i].value - rsiClean[i].value) < 1e-6);
+  }
+
+  // 2. Gaussian Channel 1..4 poles + mid-series NaN resilience
+  const g1 = IE.calculateGaussianChannel(baseCandles, 20, 1, 1.414);
+  const g4 = IE.calculateGaussianChannel(baseCandles, 20, 4, 1.414);
+  assert.notEqual(g1.middle[50].value, g4.middle[50].value);
+  for (const poles of [1, 2, 3, 4]) {
+    const corrupted = baseCandles.map((c, idx) => (idx === 40 ? { ...c, high: NaN, low: NaN, close: NaN } : c));
+    const res = IE.calculateGaussianChannel(corrupted, 20, poles, 1.414);
+    assert.equal(res.middle.length, corrupted.length);
+    assert.ok(res.middle.every((pt) => Number.isFinite(pt.value)));
+  }
+
+  // 3. CCI defaults to hlc3 and respects explicit source='open'
+  const cciDefault = IE.calculateCCI(baseCandles, 20);
+  const cciHlc3 = IE.calculateCCI(baseCandles, 20, 'hlc3');
+  const cciOpen = IE.calculateCCI(baseCandles, 20, 'open');
+  assert.equal(cciDefault[10].value, cciHlc3[10].value);
+  assert.notEqual(cciDefault[10].value, cciOpen[10].value);
+
+  // 4. DMI emits seed bar and finite ADX in [0, 100]
+  const dmi = IE.calculateDMI(baseCandles, 14, 14);
+  assert.equal(dmi.length, baseCandles.length - 14);
+  assert.ok(dmi.every((x) => Number.isFinite(x.adx) && x.adx >= 0 && x.adx <= 100));
+
+  // 5. PiCycle < 350 bars graceful degradation + close=0 safety
+  const pc100 = IE.calculateBtcConfluencePiCycle(baseCandles);
+  assert.ok(pc100.combined.length > 0);
+  assert.ok(pc100.combined.every((x) => Number.isFinite(x.value)));
+  const zeroClose = baseCandles.map((c, idx) => (idx === 60 ? { ...c, close: 0 } : c));
+  const pcZero = IE.calculateBtcConfluencePiCycle(zeroClose);
+  assert.ok(pcZero.combined.every((x) => Number.isFinite(x.value)));
+
+  // 6. VPVR NaN candle does not corrupt profile
+  const vpBad = VPE.computeProfileFromCandles([
+    ...baseCandles.slice(0, 20),
+    { time: 1705000000, open: 100, high: NaN, low: 99, close: 100, volume: 999999 }
+  ]);
+  assert.ok(vpBad && Number.isFinite(vpBad.poc.price) && Number.isFinite(vpBad.vah.price) && Number.isFinite(vpBad.val.price));
+
+  // 7. TPO IB respects elapsedSec < 3600 and O(S) NPOC matches brute-force oracle
+  const multiDay = [];
+  const startDay = 1700006400; // 00:00 UTC aligned
+  for (let d = 0; d < 10; d++) {
+    const dayBase = startDay + d * 86400;
+    const basePrice = 100 + (d % 3 === 0 ? 30 : d * 2);
+    for (let m = 0; m < 12; m++) {
+      const t = dayBase + m * 1800;
+      const p = basePrice + Math.sin(m) * 3;
+      multiDay.push({ time: t, open: p, high: p + 1.2, low: p - 1.2, close: p + 0.3, volume: 100 });
+    }
+  }
+  const tpo = VPE.calculateTPO(multiDay, { bracketMinutes: 15, rowCount: 30 });
+  assert.equal(tpo.length, 10);
+  // Brute-force oracle check
+  for (let i = 0; i < tpo.length; i++) {
+    const poc = tpo[i].poc.price;
+    let expectedNaked = true;
+    for (let j = i + 1; j < tpo.length; j++) {
+      const dayCandles = multiDay.filter((c) => c.time >= tpo[j].sessionStart && c.time < tpo[j].sessionEnd);
+      if (dayCandles.some((c) => poc >= c.low && poc <= c.high)) {
+        expectedNaked = false;
+        break;
+      }
+    }
+    assert.equal(tpo[i].isNakedPOC, expectedNaked);
+  }
+});
