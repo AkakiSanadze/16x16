@@ -233,7 +233,7 @@
   border: 1px solid transparent;
   border-radius: 6px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .search-item:hover {
@@ -284,12 +284,6 @@
 }
 
 /* ---------------- Pine Script Code Editor ---------------- */
-.pine-editor-container {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .pine-toolbar {
   display: flex;
   align-items: center;
@@ -421,7 +415,7 @@
   max-width: 360px;
   pointer-events: auto;
   animation: toastIn 0.2s ease-out;
-  transition: all 0.3s ease;
+  transition: opacity 0.3s ease, transform 0.3s ease;
 }
 
 .toast.toast-alert {
@@ -549,7 +543,7 @@
   display: flex;
   flex-direction: column;
   position: relative;
-  transition: all 0.2s ease;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
 .ds-card:hover {
@@ -616,7 +610,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 }
 
 .btn-danger:hover {
@@ -650,7 +644,7 @@
   border-radius: 6px;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
   position: relative;
 }
 
@@ -720,7 +714,7 @@
 /* ---------------- Drawing Floating Action Toolbar ---------------- */
 .drawing-floating-toolbar {
   position: fixed;
-  z-index: 150;
+  z-index: 2100;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -768,7 +762,7 @@
   justify-content: center;
   font-size: 11px;
   font-family: inherit;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .dft-btn:hover {
@@ -803,7 +797,7 @@
 /* ---------------- Drawing Context Menu & Clear Menu ---------------- */
 .drawing-context-menu, .draw-clear-menu {
   position: fixed;
-  z-index: 200;
+  z-index: 2100;
   background-color: var(--bg-secondary, #1a1e29);
   border: 1px solid var(--border-color, #2b313f);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05);
@@ -834,12 +828,12 @@
   font-size: 12px;
   color: var(--text-primary, #e5e7eb);
   cursor: pointer;
-  transition: all 0.12s ease;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
 .drawing-context-menu-item:hover, .draw-clear-menu-item:hover {
   background-color: var(--bg-tertiary, #262c3b);
-  color: #ffffff;
+  color: var(--text-primary);
 }
 
 .drawing-context-menu-item.danger, .draw-clear-menu-item.danger {
@@ -872,7 +866,7 @@
   border: 1px solid transparent;
   border-radius: 50%;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
   vertical-align: middle;
   outline: none;
   flex-shrink: 0;
@@ -889,7 +883,7 @@
   height: 8px;
   border-radius: 50%;
   display: inline-block;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, transform 0.2s ease;
 }
 
 /* None Group */
@@ -936,7 +930,7 @@
   padding: 2px 7px;
   font-size: 11px;
   cursor: pointer;
-  transition: all 0.12s ease;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
 
 .dft-btn.dft-alert-btn:hover {

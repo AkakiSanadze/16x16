@@ -9,7 +9,6 @@
   --text-secondary: #8b949e;
   --text-muted: #57606a;
   --accent-blue: #2962FF;
-  --color-primary: #2962FF;
   --accent-cyan: #00E5FF;
   --color-up: #089981;
   --color-down: #f23645;
@@ -53,7 +52,7 @@
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
   white-space: nowrap;
 }
 
@@ -131,7 +130,7 @@ body.theme-light .radar-dot {
   height: 8px;
   border-radius: 50%;
   background-color: var(--text-muted);
-  transition: all 0.25s ease;
+  transition: background-color 0.25s ease, transform 0.25s ease;
 }
 
 .radar-pill-btn.bullish .radar-dot {
@@ -172,6 +171,7 @@ body.theme-light .radar-dot {
 #modal-confluence.floating-pip {
   pointer-events: none;
   background: transparent !important;
+  z-index: 1050;
 }
 
 #modal-confluence.floating-pip .modal-backdrop {
@@ -187,7 +187,6 @@ body.theme-light .radar-dot {
   max-height: 70vh;
   margin: 0;
   pointer-events: auto;
-  z-index: 1050;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
   border: 1px solid var(--accent-cyan);
   border-radius: 12px;
@@ -361,7 +360,7 @@ html, body {
   padding: 3px 6px;
   border-radius: 4px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .btn-grid-layout:hover {
@@ -454,7 +453,7 @@ html, body {
   padding: 4px 8px;
   border-radius: 6px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
   white-space: nowrap;
 }
 
@@ -654,7 +653,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .btn-icon:hover {
@@ -670,7 +669,6 @@ html, body {
   flex: 1;
   min-height: 0;
   width: 100%;
-  height: calc(100% - var(--chart-header-height));
   position: relative;
   overflow: hidden;
 }
@@ -682,7 +680,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 5;
+  z-index: 8;
 }
 
 .spinner {
@@ -737,13 +735,17 @@ html, body {
   font-weight: 700;
   padding: 1px 4px;
   border-radius: 3px;
-  background: rgba(11, 14, 20, 0.85);
-  backdrop-filter: blur(4px);
+  background: rgba(13, 17, 23, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.1);
   color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
   user-select: none;
+}
+
+body.theme-light .ind-pill {
+  background: rgba(240, 243, 246, 0.92);
+  border-color: rgba(0, 0, 0, 0.12);
 }
 
 .ind-pill:hover {
@@ -780,7 +782,6 @@ html, body {
 }
 
 .btn-toggle-vpvr.active,
-.btn-toggle-tpo.active,
 #btn-toggle-global-vpvr.active,
 #btn-toggle-global-tpo.active {
   background: rgba(255, 152, 0, 0.18) !important;
@@ -800,21 +801,28 @@ html, body {
   opacity: 0.8;
 }
 
-/* ---------------- Watchlist Sidebar ---------------- */
+/* ---------------- Watchlist Sidebar (GPU overlay, zero grid reflow) ---------------- */
 .watchlist-sidebar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
   width: 260px;
   height: 100%;
   background-color: var(--bg-secondary);
   border-left: 1px solid var(--border-color);
   display: flex;
   flex-direction: column;
-  transition: margin-right 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  margin-right: -260px;
-  z-index: 50;
+  transform: translateX(100%);
+  transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  pointer-events: none;
+  z-index: 1200;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.45);
 }
 
 .watchlist-sidebar.open {
-  margin-right: 0;
+  transform: translateX(0);
+  pointer-events: auto;
 }
 
 .wl-header {
@@ -874,7 +882,7 @@ html, body {
   padding: 3px 8px;
   border-radius: 3px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
   white-space: nowrap;
 }
 
@@ -883,7 +891,7 @@ html, body {
 }
 
 .wl-mode-btn.active {
-  background-color: var(--color-primary);
+  background-color: var(--accent-blue);
   color: #fff;
   box-shadow: 0 1px 4px rgba(41, 98, 255, 0.35);
 }
@@ -957,13 +965,13 @@ html, body {
   font-weight: 700;
   padding: 2px 5px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
   text-transform: uppercase;
 }
 
 .wl-btn-all:hover {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
+  background: var(--accent-blue);
+  border-color: var(--accent-blue);
   color: #fff;
   transform: scale(1.04);
 }
@@ -1071,7 +1079,7 @@ body.zen-mode .main-wrapper {
   padding: 2px 6px;
   border-radius: 4px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .btn-global-tf-more:hover {
@@ -1163,7 +1171,7 @@ body.zen-mode .main-wrapper {
   border-radius: 5px;
   cursor: pointer;
   text-align: left;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
   white-space: nowrap;
 }
 
@@ -1385,7 +1393,7 @@ body.theme-amber #btn-quick-theme:hover {
 
 /* Responsive Navbar Refinements for Compact Displays */
 @media (max-width: 1200px) {
-  .btn-nav span:not(#radar-summary-text) {
+  .btn-nav span:not(#radar-summary-text):not(#ico-current-theme) {
     display: none;
   }
   .toggle-label span {
@@ -1414,7 +1422,7 @@ body.theme-amber #btn-quick-theme:hover {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
 .workspace-item-row:hover {
@@ -1505,7 +1513,7 @@ body.theme-amber #btn-quick-theme:hover {
   align-items: center;
   gap: 4px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .btn-ws-action:hover {
@@ -1678,9 +1686,6 @@ body.theme-light .btn-ws-action.btn-ws-load:hover {
   .radar-pill-btn {
     padding: 3px 6px;
   }
-  .toggle-label span {
-    display: none;
-  }
   #select-workspace {
     max-width: 95px;
   }
@@ -1754,7 +1759,7 @@ body.theme-light .btn-ws-action.btn-ws-load:hover {
   height: 4px;
   border-radius: 2px;
   background-color: rgba(139, 148, 158, 0.35);
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, transform 0.15s ease;
 }
 
 .ind-pane-splitter:hover .ind-splitter-pill,

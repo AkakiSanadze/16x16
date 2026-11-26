@@ -88,7 +88,7 @@
     text-overflow: ellipsis;
     overflow: hidden;
     max-width: 160px;
-    transition: all 0.15s ease;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
   }
 
   .mobile-header-badge:hover,
@@ -150,12 +150,9 @@
     font-size: 11px;
   }
 
-  .btn-sandwich span {
-    display: none;
-  }
-
   /* ---------------- 2. Main Workspace & Grid ---------------- */
-  .main-wrapper {
+  .main-wrapper,
+  body.zen-mode .main-wrapper {
     flex: 1 1 0% !important;
     min-height: 0 !important;
     height: auto !important;
@@ -180,7 +177,7 @@
     flex-wrap: wrap !important;
     justify-content: center !important;
     align-items: center !important;
-    background: rgba(18, 24, 38, 0.96) !important;
+    background: var(--bg-secondary) !important;
     backdrop-filter: blur(16px) !important;
     -webkit-backdrop-filter: blur(16px) !important;
     border: 1px solid var(--accent-cyan) !important;
@@ -230,7 +227,6 @@
   }
 
   /* By default in mobile portrait, 1x1 full-size view */
-  .grid-layout.layout-1x1,
   .grid-layout:not(.layout-2x2) {
     grid-template-columns: 1fr !important;
     grid-template-rows: 1fr !important;
@@ -383,7 +379,7 @@
     font-size: 12px;
     cursor: pointer;
     flex-shrink: 0;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
   }
 
   .mob-btn-nav:active {
@@ -421,7 +417,7 @@
     color: var(--text-secondary);
     cursor: pointer;
     flex-shrink: 0;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
   }
 
   .mob-chart-pill:hover {
@@ -470,13 +466,13 @@
     padding-bottom: calc(12px + var(--safe-bottom, 0px));
   }
 
-  /* Minimum comfortable touch target (Apple HIG / WCAG 2.5.5) */
+  /* Compact sizing matching mobile bottom-bar rows (zero clipping/overflow) */
   .mob-action-btn,
   .mob-btn-nav,
   .mob-chart-pill,
   .btn-mobile-draw-close {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: 34px;
+    min-height: 34px;
   }
 
   .mob-tf-chips {
@@ -507,7 +503,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
   }
 
   .mob-tf-chip:active,
@@ -529,15 +525,15 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
     background: var(--bg-primary);
     border: 1px solid var(--border-color);
     border-radius: 6px;
     color: var(--text-primary);
     font-size: 15px;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
   }
 
   .mob-action-btn:active {
@@ -628,12 +624,15 @@
     right: 0 !important;
     width: 85% !important;
     max-width: 320px !important;
+    transform: translateX(0) !important;
+    pointer-events: auto !important;
     z-index: 5000 !important;
     box-shadow: -10px 0 40px rgba(0, 0, 0, 0.8) !important;
   }
 
   /* Confluence Radar Table & Cards on Mobile */
   .confluence-summary-card {
+    display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
   }
@@ -723,7 +722,8 @@
     gap: 2px;
   }
 
-  .main-wrapper {
+  .main-wrapper,
+  body.zen-mode .main-wrapper {
     flex: 1 1 0% !important;
     min-height: 0 !important;
     height: auto !important;
