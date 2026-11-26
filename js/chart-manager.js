@@ -22,6 +22,44 @@ class ChartManager {
     this.defaultRightOffset = 12; // Standard breathing margin between latest bar and right price scale
   }
 
+  static resolveExchange(symbol, exchange = 'binance') {
+    const sym = String(symbol || '').toUpperCase().replace(/\//g, '');
+    let targetEx = (exchange || 'binance').toLowerCase();
+    if (sym === 'BTC_USDT' || targetEx === 'gateio') {
+      targetEx = 'gateio';
+    } else if (sym === 'BTCUSD' || targetEx === 'bitstamp') {
+      targetEx = 'bitstamp';
+    } else if (sym === 'VVVUSDT' || sym === 'VVV') {
+      targetEx = 'bybit';
+    } else if (sym === 'DIEMUSDT' || sym === 'DIEM') {
+      targetEx = 'dex';
+    }
+    return { sym, exchange: targetEx };
+  }
+
+  static LAYOUT_LIMITS = {
+    '1x1': 1,
+    '2x2': 4,
+    '2x4': 8,
+    '4x2': 8,
+    '3x3': 9,
+    '4x4': 16
+  };
+
+  static INDICATOR_META = [
+    { id: 'volume', pillLabel: 'Vol', pillClass: 'pill-vol', label: 'Volume (მოცულობა)', shortTitle: 'Volume (მოცულობა)' },
+    { id: 'vpvr', pillLabel: 'VPVR', pillClass: 'pill-vpvr', label: 'Volume Profile (VPVR)', shortTitle: 'Volume Profile (VPVR)' },
+    { id: 'tpo', pillLabel: 'TPO', pillClass: 'pill-tpo', label: 'Session TPO (Market Profile)', shortTitle: 'Session TPO (Market Profile)' },
+    { id: 'bb', pillLabel: 'BB (20,2)', pillClass: 'pill-bb', label: 'Bollinger Bands (20,2)', shortTitle: 'Bollinger Bands' },
+    { id: 'gaussian', pillLabel: 'Gauss (20,4)', pillClass: 'pill-gaussian', label: 'Gaussian Channel (20, 4 poles)', shortTitle: 'Gaussian Channel' },
+    { id: 'rsi', pillLabel: 'RSI (14)', pillClass: 'pill-rsi', label: 'RSI (14)', shortTitle: 'RSI' },
+    { id: 'stochrsi', pillLabel: 'StochRSI', pillClass: 'pill-stochrsi', label: 'Stochastic RSI (14, 14, 3, 3)', shortTitle: 'Stochastic RSI' },
+    { id: 'macd', pillLabel: 'MACD', pillClass: 'pill-macd', label: 'MACD (12,26,9)', shortTitle: 'MACD' },
+    { id: 'fractal', pillLabel: 'Fractal', pillClass: 'pill-fractal', label: 'Fractal Harmonic', shortTitle: 'Fractal Harmonic' },
+    { id: 'adptefv', pillLabel: 'AdaptEFV', pillClass: 'pill-adptefv', label: 'Adaptive EFV (AdaptEFV)', shortTitle: 'Adaptive EFV' },
+    { id: 'picycle', pillLabel: 'PiCycle', pillClass: 'pill-picycle', label: 'BTC Confluence & Pi Cycle 2', shortTitle: 'BTC Confluence & Pi Cycle 2' }
+  ];
+
   /**
    * Theme color palettes
    */
@@ -33,9 +71,7 @@ class ChartManager {
         border: '#161b22',
         text: '#c9d1d9',
         grid: '#0d1117',
-        crosshair: '#58a6ff',
-        upColor: '#089981',
-        downColor: '#f23645'
+        crosshair: '#58a6ff'
       };
     } else if (themeName === 'light') {
       return {
@@ -44,9 +80,7 @@ class ChartManager {
         border: '#d0d7de',
         text: '#24292f',
         grid: '#eaeef2',
-        crosshair: '#0969da',
-        upColor: '#089981',
-        downColor: '#f23645'
+        crosshair: '#0969da'
       };
     } else if (themeName === 'navy') {
       return {
@@ -55,9 +89,7 @@ class ChartManager {
         border: '#1c2b48',
         text: '#cbd5e1',
         grid: '#111c33',
-        crosshair: '#38bdf8',
-        upColor: '#089981',
-        downColor: '#f23645'
+        crosshair: '#38bdf8'
       };
     } else if (themeName === 'amber') {
       return {
@@ -66,9 +98,7 @@ class ChartManager {
         border: '#2e2413',
         text: '#ffb000',
         grid: '#1a160d',
-        crosshair: '#ffb000',
-        upColor: '#089981',
-        downColor: '#f23645'
+        crosshair: '#ffb000'
       };
     }
     // Default TradingView dark slate
@@ -78,9 +108,7 @@ class ChartManager {
       border: '#1f2633',
       text: '#9ba3af',
       grid: '#151b26',
-      crosshair: '#00E5FF',
-      upColor: '#089981',
-      downColor: '#f23645'
+      crosshair: '#00E5FF'
     };
   }
 
@@ -160,6 +188,56 @@ class ChartManager {
     });
   }
 
+  isChartVisible(id) {
+    if (this.soloChartId !== null) {
+      return id === this.soloChartId;
+    }
+    if (this.screenMode === 'screen1') {
+      return id >= 0 && id < 8;
+    }
+    if (this.screenMode === 'screen2') {
+      return id >= 8 && id < 16;
+    }
+    const maxCount = ChartManager.LAYOUT_LIMITS[this.activeLayout] || 16;
+    return id >= 0 && id < maxCount;
+  }
+
+  async ensureVisibleChartsLoaded() {
+    const loadPromises = [];
+    this.charts.forEach((wrapper) => {
+      if (this.isChartVisible(wrapper.id) && !wrapper._isLoaded) {
+        wrapper._isLoaded = true;
+        loadPromises.push(this.loadChartData(wrapper));
+      }
+    });
+    if (loadPromises.length > 0) {
+      await Promise.all(loadPromises);
+    }
+  }
+
+  syncGlobalIndicatorButtons() {
+    const syncBtn = (indId, btnId) => {
+      const btn = document.getElementById(btnId);
+      if (!btn) return;
+      let enabledCount = 0;
+      this.charts.forEach((w) => {
+        if (w.config?.indicators?.some((i) => i.id === indId && i.enabled)) enabledCount++;
+      });
+      btn.classList.toggle('active', enabledCount > 0 && enabledCount >= this.charts.size / 2);
+    };
+    syncBtn('volume', 'btn-toggle-global-vol');
+    syncBtn('vpvr', 'btn-toggle-global-vpvr');
+    syncBtn('tpo', 'btn-toggle-global-tpo');
+
+    this.charts.forEach((w) => {
+      const vpvrBtn = w.vpvrBtnEl || document.getElementById(`btn-vpvr-${w.id}`);
+      if (vpvrBtn) {
+        const hasVpvr = Boolean(w.config?.indicators?.some((i) => i.id === 'vpvr' && i.enabled));
+        vpvrBtn.classList.toggle('active', hasVpvr);
+      }
+    });
+  }
+
   /**
    * Initialize layout with given chart configurations
    */
@@ -193,9 +271,9 @@ class ChartManager {
           { id: 'rsi', enabled: true, params: { length: 14 } },
           { id: 'macd', enabled: true, params: { fast: 12, slow: 26, signal: 9 } },
           { id: 'volume', enabled: true, params: {} }
-        ],
-        drawings: []
+        ]
       };
+      config.id = i;
 
       const cell = this.createChartCellDOM(i, config);
       this.container.appendChild(cell);
@@ -207,15 +285,12 @@ class ChartManager {
 
     this.setupResizeObserver();
     this.updateVisibilityByLayout();
+    this.syncGlobalIndicatorButtons();
     this.reflowAllCharts();
 
-    // Load data for all 16 charts concurrently in parallel
-    const loadPromises = [];
-    this.charts.forEach((w) => {
-      loadPromises.push(this.loadChartData(w));
-    });
-    await Promise.all(loadPromises);
-    // Align all charts with standard uniform rightOffset margin
+    // Lazy-load only charts visible in the active layout
+    await this.ensureVisibleChartsLoaded();
+    // Align all visible charts with standard uniform rightOffset margin
     this.resetAllTimeScales(this.defaultRightOffset || 12);
   }
 
@@ -626,9 +701,28 @@ class ChartManager {
       adptefvSeries: { composite: adptefvCompSeries, energy: adptefvEnergySeries },
       picycleSeries: { combined: picycleCombinedSeries, piCycle: picyclePiSeries, posSize: picyclePosSeries },
       customPineSeries: [],
+      pineMarkersMap: new Map(),
       horizontalLines: [],
       candles: [],
-      unsubscribeWs: null
+      unsubscribeWs: null,
+      destroyed: false,
+      _isLoaded: false,
+      cellEl: cellDOM,
+      canvasContainerEl: canvasContainer,
+      tickerEl: cellDOM.querySelector(`#ticker-${id}`),
+      tickerPriceEl: cellDOM.querySelector('.price-val'),
+      tickerChangeEl: cellDOM.querySelector('.change-val'),
+      indBarEl: cellDOM.querySelector(`#ind-bar-${id}`),
+      subPaneLayerEl: cellDOM.querySelector(`#ind-subpane-layer-${id}`),
+      loaderEl: cellDOM.querySelector(`#loader-${id}`),
+      offlineBadgeEl: cellDOM.querySelector(`#offline-badge-${id}`),
+      symbolEl: cellDOM.querySelector('.symbol-text'),
+      exchangeBadgeEl: cellDOM.querySelector('.exchange-badge'),
+      intervalTextEl: cellDOM.querySelector(`#interval-btn-${id} span`),
+      intervalMenuEl: cellDOM.querySelector(`#interval-menu-${id}`),
+      linkGroupBtnEl: cellDOM.querySelector(`#link-group-btn-${id}`),
+      vpvrBtnEl: cellDOM.querySelector(`#btn-vpvr-${id}`),
+      refreshBtnEl: cellDOM.querySelector(`#btn-refresh-${id}`)
     };
 
     // Apply initial scale margins based on indicators
@@ -652,35 +746,34 @@ class ChartManager {
     }
     wrapper.amtCanvas = amtCanvas;
 
-    // Subscribe AMT and sub-pane scales to chart scroll, zoom, and price scale drags
+    // Coalesce AMT and sub-pane scale updates across scroll, zoom, and pointer drags
     chart.timeScale().subscribeVisibleTimeRangeChange(() => {
-      requestAnimationFrame(() => {
-        this.renderAuctionMarketTheory(wrapper);
-        this.updateSubPaneScaleLabels(wrapper);
-      });
+      this.scheduleOverlayRender(wrapper);
     });
     chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
-      requestAnimationFrame(() => {
-        this.renderAuctionMarketTheory(wrapper);
-        this.updateSubPaneScaleLabels(wrapper);
-      });
+      this.scheduleOverlayRender(wrapper);
     });
     canvasContainer.addEventListener('wheel', () => {
-      requestAnimationFrame(() => {
-        this.renderAuctionMarketTheory(wrapper);
-        this.updateSubPaneScaleLabels(wrapper);
-      });
+      this.scheduleOverlayRender(wrapper);
     }, { passive: true });
     canvasContainer.addEventListener('mousemove', (e) => {
       if (e.buttons > 0) {
-        requestAnimationFrame(() => {
-          this.renderAuctionMarketTheory(wrapper);
-          this.updateSubPaneScaleLabels(wrapper);
-        });
+        this.scheduleOverlayRender(wrapper);
       }
     });
 
     return wrapper;
+  }
+
+  scheduleOverlayRender(wrapper) {
+    if (!wrapper || wrapper.destroyed || wrapper._overlayRafPending) return;
+    wrapper._overlayRafPending = true;
+    requestAnimationFrame(() => {
+      wrapper._overlayRafPending = false;
+      if (!wrapper || wrapper.destroyed || !this.isChartVisible(wrapper.id)) return;
+      this.renderAuctionMarketTheory(wrapper);
+      this.updateSubPaneScaleLabels(wrapper);
+    });
   }
 
   /**
@@ -824,7 +917,7 @@ class ChartManager {
    * Dynamically configure non-overlapping vertical scale margins
    * with custom user-adjusted heights and vertical scale zooms.
    */
-  updateScaleMargins(wrapper) {
+  updateScaleMargins(wrapper, skipOverlayRebuild = false) {
     if (!wrapper || !wrapper.chart || wrapper.destroyed) return;
 
     if (this.hideAllIndicators) {
@@ -833,7 +926,7 @@ class ChartManager {
         scaleMargins: { top: 0.05, bottom: 0.05 }
       });
       wrapper._subPaneLayout = [];
-      this.renderSubPaneOverlays(wrapper);
+      if (!skipOverlayRebuild) this.renderSubPaneOverlays(wrapper);
       return;
     }
 
@@ -855,7 +948,7 @@ class ChartManager {
         });
       }
       wrapper._subPaneLayout = [];
-      this.renderSubPaneOverlays(wrapper);
+      if (!skipOverlayRebuild) this.renderSubPaneOverlays(wrapper);
       return;
     }
 
@@ -919,10 +1012,8 @@ class ChartManager {
 
       let effectiveSpan;
       if (zoom <= 1.0) {
-        // Compress indicator inside band
         effectiveSpan = Math.max(0.02, bandHeight * 0.84 * zoom);
       } else {
-        // Stretch indicator inside band (up to 96% of the band height)
         effectiveSpan = Math.min(bandHeight * 0.96, bandHeight * (0.84 + (zoom - 1) * 0.10));
       }
 
@@ -952,7 +1043,37 @@ class ChartManager {
     }
 
     wrapper._subPaneLayout = subPaneLayout;
-    this.renderSubPaneOverlays(wrapper);
+    if (!skipOverlayRebuild) {
+      this.renderSubPaneOverlays(wrapper);
+    }
+  }
+
+  /**
+   * Reposition existing sub-pane DOM nodes in-place (preserves active dragged nodes)
+   */
+  repositionSubPaneOverlays(wrapper) {
+    if (!wrapper || wrapper.destroyed || !wrapper._subPaneDomItems || !wrapper._subPaneLayout) return;
+    const container = wrapper.canvasContainerEl || document.getElementById(`canvas-container-${wrapper.id}`);
+    if (!container) return;
+    const clientH = container.clientHeight;
+    const clientW = container.clientWidth;
+    if (clientH <= 0 || clientW <= 0) return;
+
+    const plotHeight = Math.max(40, clientH - 26);
+    wrapper._subPaneLayout.forEach((item, idx) => {
+      const domEntry = wrapper._subPaneDomItems[idx];
+      if (!domEntry) return;
+      domEntry.itemRef.current = item;
+      const topPx = Math.round(item.bandTop * plotHeight);
+      const heightPx = Math.round(item.bandHeight * plotHeight);
+      domEntry.splitter.style.top = `${topPx}px`;
+      domEntry.splitter.style.width = `${clientW}px`;
+      domEntry.tag.style.top = `${topPx + 4}px`;
+      domEntry.scaleZone.style.top = `${topPx}px`;
+      domEntry.scaleZone.style.height = `${heightPx}px`;
+    });
+
+    this.updateSubPaneScaleLabels(wrapper);
   }
 
   /**
@@ -960,31 +1081,32 @@ class ChartManager {
    */
   renderSubPaneOverlays(wrapper) {
     if (!wrapper || wrapper.destroyed) return;
-    const layer = document.getElementById(`ind-subpane-layer-${wrapper.id}`);
+    const layer = wrapper.subPaneLayerEl || document.getElementById(`ind-subpane-layer-${wrapper.id}`);
     if (!layer) return;
 
     if (this.hideAllIndicators || !wrapper._subPaneLayout || wrapper._subPaneLayout.length === 0) {
       layer.innerHTML = '';
+      wrapper._subPaneDomItems = [];
       return;
     }
 
-    const container = document.getElementById(`canvas-container-${wrapper.id}`);
+    const container = wrapper.canvasContainerEl || document.getElementById(`canvas-container-${wrapper.id}`);
     if (!container) return;
     const clientH = container.clientHeight;
     const clientW = container.clientWidth;
     if (clientH <= 0 || clientW <= 0) return;
 
-    // Accurate plot dimensions
     const timeAxisH = 26;
     const plotHeight = Math.max(40, clientH - timeAxisH);
     const rightScaleW = 54;
-    const plotWidth = Math.max(40, clientW - rightScaleW);
 
     layer.innerHTML = '';
+    wrapper._subPaneDomItems = [];
 
-    wrapper._subPaneLayout.forEach((item, idx) => {
+    wrapper._subPaneLayout.forEach((item) => {
       const topPx = Math.round(item.bandTop * plotHeight);
       const heightPx = Math.round(item.bandHeight * plotHeight);
+      const itemRef = { current: item };
 
       // 1. Draggable Horizontal Splitter Handle at the top of the sub-pane
       const splitter = document.createElement('div');
@@ -997,8 +1119,7 @@ class ChartManager {
       pill.className = 'ind-splitter-pill';
       splitter.appendChild(pill);
 
-      // Splitter Drag Handler (Mouse & Touch)
-      this.attachSplitterDrag(splitter, wrapper, item, plotHeight);
+      this.attachSplitterDrag(splitter, wrapper, itemRef, plotHeight);
       layer.appendChild(splitter);
 
       // 2. Sub-pane Label Tag (Top-left of the sub-pane)
@@ -1023,9 +1144,10 @@ class ChartManager {
       scaleZone.style.width = `${rightScaleW}px`;
       scaleZone.title = `${item.def.label} შკალა • დრაგინგით გაწელვა/შეკუმშვა • 2x კლიკი: Auto-შკალა`;
 
-      // Scale Zone Drag Handler (Mouse & Touch)
-      this.attachScaleZoneDrag(scaleZone, wrapper, item, plotHeight);
+      this.attachScaleZoneDrag(scaleZone, wrapper, itemRef, plotHeight);
       layer.appendChild(scaleZone);
+
+      wrapper._subPaneDomItems.push({ scaleId: item.def.scaleId, splitter, tag, scaleZone, itemRef });
     });
 
     // Refresh live labels and ticks
@@ -1033,9 +1155,9 @@ class ChartManager {
   }
 
   /**
-   * Splitter drag logic (resizes pane height)
+   * Splitter drag logic (resizes pane height in-place without destroying dragged DOM)
    */
-  attachSplitterDrag(splitter, wrapper, item, plotHeight) {
+  attachSplitterDrag(splitter, wrapper, itemRef, plotHeight) {
     let startY = 0;
     let startHeight = 0;
     let isDragging = false;
@@ -1044,22 +1166,26 @@ class ChartManager {
     const onStart = (clientY, e) => {
       e.stopPropagation();
       e.preventDefault();
+      if (wrapper._activeDragCleanup) wrapper._activeDragCleanup(true);
+      const curItem = itemRef.current;
       startY = clientY;
-      startHeight = item.bandHeight;
+      startHeight = curItem.bandHeight;
       isDragging = true;
       splitter.classList.add('dragging');
 
       const onMove = (moveY) => {
-        if (!isDragging) return;
-        // Moving up (negative dy) increases sub-pane height
+        if (!isDragging || wrapper.destroyed) return;
+        const container = wrapper.canvasContainerEl || document.getElementById(`canvas-container-${wrapper.id}`);
+        const curPlotH = container ? Math.max(40, container.clientHeight - 26) : plotHeight;
         const dy = moveY - startY;
-        const deltaRatio = -dy / plotHeight;
+        const deltaRatio = -dy / curPlotH;
         const newH = Math.max(0.08, Math.min(0.52, startHeight + deltaRatio));
-        wrapper.config.subPaneHeights[item.def.scaleId] = Math.round(newH * 1000) / 1000;
-        this.updateScaleMargins(wrapper);
+        wrapper.config.subPaneHeights[curItem.def.scaleId] = Math.round(newH * 1000) / 1000;
+        this.updateScaleMargins(wrapper, true);
+        this.repositionSubPaneOverlays(wrapper);
       };
 
-      const onEnd = () => {
+      const onEnd = (aborted = false) => {
         if (!isDragging) return;
         isDragging = false;
         splitter.classList.remove('dragging');
@@ -1067,18 +1193,20 @@ class ChartManager {
         window.removeEventListener('mouseup', mouseUpHandler);
         window.removeEventListener('touchmove', touchMoveHandler);
         window.removeEventListener('touchend', touchEndHandler);
-        if (window.app && window.app.saveCurrentState) {
+        if (wrapper._activeDragCleanup === onEnd) wrapper._activeDragCleanup = null;
+        if (!aborted && !wrapper.destroyed && window.app && window.app.saveCurrentState) {
           window.app.saveCurrentState();
         }
       };
 
       const mouseMoveHandler = (ev) => onMove(ev.clientY);
-      const mouseUpHandler = () => onEnd();
+      const mouseUpHandler = () => onEnd(false);
       const touchMoveHandler = (ev) => {
         if (ev.touches.length > 0) onMove(ev.touches[0].clientY);
       };
-      const touchEndHandler = () => onEnd();
+      const touchEndHandler = () => onEnd(false);
 
+      wrapper._activeDragCleanup = onEnd;
       window.addEventListener('mousemove', mouseMoveHandler, { passive: false });
       window.addEventListener('mouseup', mouseUpHandler);
       window.addEventListener('touchmove', touchMoveHandler, { passive: false });
@@ -1093,10 +1221,9 @@ class ChartManager {
       if (e.touches.length === 1) {
         const now = Date.now();
         if (now - lastTap < 350) {
-          // Double tap -> reset height
           e.preventDefault();
           e.stopPropagation();
-          delete wrapper.config.subPaneHeights[item.def.scaleId];
+          delete wrapper.config.subPaneHeights[itemRef.current.def.scaleId];
           this.updateScaleMargins(wrapper);
           if (window.app && window.app.saveCurrentState) window.app.saveCurrentState();
           return;
@@ -1108,7 +1235,7 @@ class ChartManager {
 
     splitter.addEventListener('dblclick', (e) => {
       e.stopPropagation();
-      delete wrapper.config.subPaneHeights[item.def.scaleId];
+      delete wrapper.config.subPaneHeights[itemRef.current.def.scaleId];
       this.updateScaleMargins(wrapper);
       if (window.app && window.app.saveCurrentState) {
         window.app.saveCurrentState();
@@ -1117,9 +1244,9 @@ class ChartManager {
   }
 
   /**
-   * Scale zone drag logic (scales indicator amplitude vertically)
+   * Scale zone drag logic (scales indicator amplitude vertically in-place)
    */
-  attachScaleZoneDrag(scaleZone, wrapper, item, plotHeight) {
+  attachScaleZoneDrag(scaleZone, wrapper, itemRef, plotHeight) {
     let startY = 0;
     let startZoom = 1.0;
     let isDragging = false;
@@ -1128,23 +1255,26 @@ class ChartManager {
     const onStart = (clientY, e) => {
       e.stopPropagation();
       e.preventDefault();
+      if (wrapper._activeDragCleanup) wrapper._activeDragCleanup(true);
+      const curItem = itemRef.current;
       startY = clientY;
-      startZoom = wrapper.config.subPaneZooms[item.def.scaleId] || 1.0;
+      startZoom = wrapper.config.subPaneZooms[curItem.def.scaleId] || 1.0;
       isDragging = true;
       scaleZone.classList.add('dragging');
 
       const onMove = (moveY) => {
-        if (!isDragging) return;
-        // Dragging UP (negative dy) expands zoom (makes indicator taller)
-        // Dragging DOWN (positive dy) compresses zoom (makes indicator flatter)
+        if (!isDragging || wrapper.destroyed) return;
+        const container = wrapper.canvasContainerEl || document.getElementById(`canvas-container-${wrapper.id}`);
+        const curPlotH = container ? Math.max(40, container.clientHeight - 26) : plotHeight;
         const dy = moveY - startY;
-        const zoomDelta = -dy / (plotHeight * 0.35);
+        const zoomDelta = -dy / (curPlotH * 0.35);
         const newZoom = Math.max(0.25, Math.min(2.8, startZoom + zoomDelta));
-        wrapper.config.subPaneZooms[item.def.scaleId] = Math.round(newZoom * 100) / 100;
-        this.updateScaleMargins(wrapper);
+        wrapper.config.subPaneZooms[curItem.def.scaleId] = Math.round(newZoom * 100) / 100;
+        this.updateScaleMargins(wrapper, true);
+        this.repositionSubPaneOverlays(wrapper);
       };
 
-      const onEnd = () => {
+      const onEnd = (aborted = false) => {
         if (!isDragging) return;
         isDragging = false;
         scaleZone.classList.remove('dragging');
@@ -1152,18 +1282,20 @@ class ChartManager {
         window.removeEventListener('mouseup', mouseUpHandler);
         window.removeEventListener('touchmove', touchMoveHandler);
         window.removeEventListener('touchend', touchEndHandler);
-        if (window.app && window.app.saveCurrentState) {
+        if (wrapper._activeDragCleanup === onEnd) wrapper._activeDragCleanup = null;
+        if (!aborted && !wrapper.destroyed && window.app && window.app.saveCurrentState) {
           window.app.saveCurrentState();
         }
       };
 
       const mouseMoveHandler = (ev) => onMove(ev.clientY);
-      const mouseUpHandler = () => onEnd();
+      const mouseUpHandler = () => onEnd(false);
       const touchMoveHandler = (ev) => {
         if (ev.touches.length > 0) onMove(ev.touches[0].clientY);
       };
-      const touchEndHandler = () => onEnd();
+      const touchEndHandler = () => onEnd(false);
 
+      wrapper._activeDragCleanup = onEnd;
       window.addEventListener('mousemove', mouseMoveHandler, { passive: false });
       window.addEventListener('mouseup', mouseUpHandler);
       window.addEventListener('touchmove', touchMoveHandler, { passive: false });
@@ -1178,10 +1310,9 @@ class ChartManager {
       if (e.touches.length === 1) {
         const now = Date.now();
         if (now - lastTap < 350) {
-          // Double tap -> reset zoom
           e.preventDefault();
           e.stopPropagation();
-          delete wrapper.config.subPaneZooms[item.def.scaleId];
+          delete wrapper.config.subPaneZooms[itemRef.current.def.scaleId];
           this.updateScaleMargins(wrapper);
           if (window.app && window.app.saveCurrentState) window.app.saveCurrentState();
           return;
@@ -1193,7 +1324,7 @@ class ChartManager {
 
     scaleZone.addEventListener('dblclick', (e) => {
       e.stopPropagation();
-      delete wrapper.config.subPaneZooms[item.def.scaleId];
+      delete wrapper.config.subPaneZooms[itemRef.current.def.scaleId];
       this.updateScaleMargins(wrapper);
       if (window.app && window.app.saveCurrentState) {
         window.app.saveCurrentState();
@@ -1205,16 +1336,19 @@ class ChartManager {
    * Update scale level ticks and live value pill for each sub-pane
    */
   updateSubPaneScaleLabels(wrapper) {
-    if (!wrapper || wrapper.destroyed || !wrapper._subPaneLayout) return;
-    const container = document.getElementById(`canvas-container-${wrapper.id}`);
+    if (!wrapper || wrapper.destroyed || !wrapper._subPaneLayout || !this.isChartVisible(wrapper.id)) return;
+    const container = wrapper.canvasContainerEl || document.getElementById(`canvas-container-${wrapper.id}`);
     if (!container) return;
-    const plotHeight = Math.max(40, container.clientHeight - 26);
+    const clientH = container.clientHeight;
+    if (clientH <= 0) return;
+    const plotHeight = Math.max(40, clientH - 26);
 
-    wrapper._subPaneLayout.forEach((item) => {
-      const scaleZone = document.getElementById(`ind-scale-${wrapper.id}-${item.def.id}`);
+    wrapper._subPaneLayout.forEach((item, idx) => {
+      const domEntry = wrapper._subPaneDomItems && wrapper._subPaneDomItems[idx];
+      const scaleZone = domEntry?.scaleZone || document.getElementById(`ind-scale-${wrapper.id}-${item.def.id}`);
       if (!scaleZone) return;
 
-      scaleZone.innerHTML = '';
+      scaleZone.textContent = '';
       const series = item.def.getSeries(wrapper);
       if (!series) return;
 
@@ -1239,17 +1373,16 @@ class ChartManager {
         } catch (e) {}
       });
 
-      // Render live value badge
+      // Render live value badge for all sub-pane indicator types
       let liveVal = null;
-      if (item.def.id === 'rsi' && wrapper.candles && wrapper.candles.length >= 14) {
-        // Find last valid RSI value
-        if (wrapper._lastRsiVal !== undefined) liveVal = wrapper._lastRsiVal;
-      } else if (item.def.id === 'macd' && wrapper._lastMacdVal !== undefined) {
-        liveVal = wrapper._lastMacdVal;
-      }
+      if (item.def.id === 'rsi') liveVal = wrapper._lastRsiVal;
+      else if (item.def.id === 'macd') liveVal = wrapper._lastMacdVal;
+      else if (item.def.id === 'stochrsi') liveVal = wrapper._lastStochRsiVal;
+      else if (item.def.id === 'fractal') liveVal = wrapper._lastFractalVal;
+      else if (item.def.id === 'adptefv') liveVal = wrapper._lastAdaptEfvVal;
+      else if (item.def.id === 'picycle') liveVal = wrapper._lastPiCycleVal;
 
-      // If liveVal is available, render badge
-      if (liveVal !== null && !isNaN(liveVal)) {
+      if (liveVal !== undefined && liveVal !== null && Number.isFinite(liveVal)) {
         try {
           const liveY = series.priceToCoordinate(liveVal);
           if (liveY !== null && !isNaN(liveY)) {
@@ -1266,12 +1399,11 @@ class ChartManager {
     });
   }
 
-
   /**
    * Update Floating Indicator Pill Bar on Chart Canvas
    */
   updateIndicatorBarDOM(wrapper) {
-    const bar = document.getElementById(`ind-bar-${wrapper.id}`);
+    const bar = wrapper.indBarEl || document.getElementById(`ind-bar-${wrapper.id}`);
     if (!bar) return;
 
     if (this.hideAllIndicators) {
@@ -1279,32 +1411,18 @@ class ChartManager {
       return;
     }
 
-    const items = [
-      { id: 'volume', label: 'Vol', class: 'pill-vol' },
-      { id: 'vpvr', label: 'VPVR', class: 'pill-vpvr' },
-      { id: 'tpo', label: 'TPO', class: 'pill-tpo' },
-      { id: 'bb', label: 'BB (20,2)', class: 'pill-bb' },
-      { id: 'gaussian', label: 'Gauss (20,4)', class: 'pill-gaussian' },
-      { id: 'rsi', label: 'RSI (14)', class: 'pill-rsi' },
-      { id: 'stochrsi', label: 'StochRSI', class: 'pill-stochrsi' },
-      { id: 'macd', label: 'MACD', class: 'pill-macd' },
-      { id: 'fractal', label: 'Fractal', class: 'pill-fractal' },
-      { id: 'adptefv', label: 'AdaptEFV', class: 'pill-adptefv' },
-      { id: 'picycle', label: 'PiCycle', class: 'pill-picycle' }
-    ];
-
-    bar.innerHTML = items.map((item) => {
+    bar.innerHTML = ChartManager.INDICATOR_META.map((item) => {
       const configInd = wrapper.config.indicators.find((i) => i.id === item.id);
       const isEnabled = configInd ? configInd.enabled : false;
       const eyeIcon = isEnabled
         ? '<svg class="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>'
         : '<svg class="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m2 2 20 20"/><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/></svg>';
 
-      const safeLabel = this.escapeHtml(item.label);
+      const safeLabel = this.escapeHtml(item.pillLabel);
       const safeId = this.escapeHtml(item.id);
 
       return `
-        <span class="ind-pill ${item.class} ${isEnabled ? 'active' : 'disabled'}"
+        <span class="ind-pill ${item.pillClass} ${isEnabled ? 'active' : 'disabled'}"
               title="დააჭირეთ ${safeLabel}-ის ${isEnabled ? 'გამოსართავად' : 'ჩასართავად'}"
               onclick="event.stopPropagation(); window.chartManager.toggleIndicator(${wrapper.id}, '${safeId}')">
           ${eyeIcon}
@@ -1331,28 +1449,17 @@ class ChartManager {
       newState = true;
     }
 
-    const btn = document.getElementById(`btn-${indId}-${chartId}`);
+    const btn = (indId === 'vpvr' && wrapper.vpvrBtnEl) ? wrapper.vpvrBtnEl : document.getElementById(`btn-${indId}-${chartId}`);
     if (btn) btn.classList.toggle('active', newState);
+    this.syncGlobalIndicatorButtons();
 
     this.applyDataToChart(wrapper, wrapper.candles, false);
     if (window.app && window.app.saveCurrentState) {
       window.app.saveCurrentState();
     }
 
-    const labels = {
-      volume: 'Volume (მოცულობა)',
-      vpvr: 'Volume Profile (VPVR)',
-      tpo: 'Session TPO (Market Profile)',
-      bb: 'Bollinger Bands (20,2)',
-      gaussian: 'Gaussian Channel (20, 4 poles)',
-      rsi: 'RSI (14)',
-      stochrsi: 'Stochastic RSI (14, 14, 3, 3)',
-      macd: 'MACD (12,26,9)',
-      fractal: 'Fractal Harmonic',
-      adptefv: 'Adaptive EFV (AdaptEFV)',
-      picycle: 'BTC Confluence & Pi Cycle 2'
-    };
-    const title = labels[indId] || indId;
+    const meta = ChartManager.INDICATOR_META.find((m) => m.id === indId);
+    const title = meta ? meta.label : indId;
     if (window.showToast) {
       window.showToast(title, `${title} ${newState ? 'ჩაირთო ✅' : 'გაითიშა ❌'}`, newState ? 'success' : 'info');
     }
@@ -1377,19 +1484,20 @@ class ChartManager {
       } else {
         wrapper.config.indicators.push({ id: indId, enabled: targetState });
       }
-      const btn = document.getElementById(`btn-${indId}-${wrapper.id}`);
+      const btn = (indId === 'vpvr' && wrapper.vpvrBtnEl) ? wrapper.vpvrBtnEl : document.getElementById(`btn-${indId}-${wrapper.id}`);
       if (btn) btn.classList.toggle('active', targetState);
 
-      this.applyDataToChart(wrapper, wrapper.candles, false);
+      if (wrapper._isLoaded && wrapper.candles && wrapper.candles.length > 0) {
+        this.applyDataToChart(wrapper, wrapper.candles, false);
+      } else {
+        this.updateIndicatorBarDOM(wrapper);
+      }
     });
 
-    // Update global buttons in top nav if present.
-    // Note: the navbar id for volume is 'btn-toggle-global-vol', not '...-volume'.
     const globalBtnId = indId === 'volume' ? 'btn-toggle-global-vol' : `btn-toggle-global-${indId}`;
     const globalBtn = document.getElementById(globalBtnId);
     if (globalBtn) globalBtn.classList.toggle('active', targetState);
 
-    // Broadcast to secondary dual-screen window
     if (broadcast && window.dualScreenManager && typeof window.dualScreenManager.broadcastIndicatorToggle === 'function') {
       window.dualScreenManager.broadcastIndicatorToggle(indId);
     }
@@ -1398,20 +1506,8 @@ class ChartManager {
       window.app.saveCurrentState();
     }
 
-    const labels = {
-      volume: 'Volume (მოცულობა)',
-      vpvr: 'Volume Profile (VPVR)',
-      tpo: 'Session TPO (Market Profile)',
-      bb: 'Bollinger Bands',
-      gaussian: 'Gaussian Channel',
-      rsi: 'RSI',
-      stochrsi: 'Stochastic RSI',
-      macd: 'MACD',
-      fractal: 'Fractal Harmonic',
-      adptefv: 'Adaptive EFV',
-      picycle: 'BTC Confluence & Pi Cycle 2'
-    };
-    const title = labels[indId] || indId;
+    const meta = ChartManager.INDICATOR_META.find((m) => m.id === indId);
+    const title = meta ? meta.shortTitle : indId;
     if (window.showToast) {
       window.showToast(title, `ყველა 16 ჩარტზე: ${title} ${targetState ? 'ჩაირთო ✅' : 'გაითიშა ❌'}`, targetState ? 'success' : 'info');
     }
@@ -1425,9 +1521,10 @@ class ChartManager {
     const wrapper = this.charts.get(id);
     if (!wrapper) return;
 
-    const btn = document.getElementById(`btn-refresh-${id}`);
+    const btn = wrapper.refreshBtnEl || document.getElementById(`btn-refresh-${id}`);
     if (btn) btn.classList.add('spinning');
 
+    wrapper._isLoaded = true;
     await this.loadChartData(wrapper);
 
     if (btn) {
@@ -1439,15 +1536,28 @@ class ChartManager {
   }
 
   /**
-   * Refresh all 16 charts simultaneously
+   * Refresh visible charts simultaneously (hidden charts stay lazy until shown)
    */
-  async refreshAllCharts() {
+  async refreshAllCharts(broadcast = true) {
     const btn = document.getElementById('btn-refresh-all');
     if (btn) btn.classList.add('spinning');
 
+    if (broadcast && window.dualScreenManager && typeof window.dualScreenManager.broadcastRefreshAll === 'function') {
+      window.dualScreenManager.broadcastRefreshAll();
+    }
+
     const promises = [];
     this.charts.forEach((wrapper) => {
-      promises.push(this.loadChartData(wrapper));
+      if (this.isChartVisible(wrapper.id)) {
+        wrapper._isLoaded = true;
+        promises.push(this.loadChartData(wrapper));
+      } else {
+        if (wrapper.unsubscribeWs) {
+          wrapper.unsubscribeWs();
+          wrapper.unsubscribeWs = null;
+        }
+        wrapper._isLoaded = false;
+      }
     });
     await Promise.all(promises);
 
@@ -1455,7 +1565,7 @@ class ChartManager {
       setTimeout(() => btn.classList.remove('spinning'), 600);
     }
     if (window.showToast) {
-      window.showToast('განახლება', 'ყველა 16 ჩარტი წარმატებით განახლდა', 'success');
+      window.showToast('განახლება', 'აქტიური ჩარტები წარმატებით განახლდა', 'success');
     }
   }
 
@@ -1464,9 +1574,10 @@ class ChartManager {
    */
   async loadChartData(wrapper) {
     if (!wrapper || wrapper.destroyed) return;
+    wrapper._isLoaded = true;
     const reqToken = (wrapper._loadToken = (wrapper._loadToken || 0) + 1);
     const { id, config } = wrapper;
-    const loader = document.getElementById(`loader-${id}`);
+    const loader = wrapper.loaderEl || document.getElementById(`loader-${id}`);
     if (loader) loader.style.display = 'flex';
 
     if (wrapper.unsubscribeWs) {
@@ -1486,15 +1597,12 @@ class ChartManager {
       if (reqToken !== wrapper._loadToken || wrapper.destroyed) return;
 
       const hasData = Array.isArray(klines) && klines.length > 0;
-      // An empty result means the exchange could not be reached. Keep whatever real
-      // candles are already on screen and show an explicit "no data" state instead
-      // of drawing synthesised prices.
       if (hasData) {
         wrapper.candles = klines;
       }
 
       const isReferenceSeries = hasData && klines.some((k) => k.isReference);
-      const offlineBadge = document.getElementById(`offline-badge-${id}`);
+      const offlineBadge = wrapper.offlineBadgeEl || document.getElementById(`offline-badge-${id}`);
       if (offlineBadge) {
         if (!hasData) {
           offlineBadge.style.display = 'inline-block';
@@ -1531,11 +1639,6 @@ class ChartManager {
         );
       }
 
-      if (wrapper.unsubscribeWs) {
-        wrapper.unsubscribeWs();
-        wrapper.unsubscribeWs = null;
-      }
-
       // Subscribe to real-time tick updates
       wrapper.unsubscribeWs = window.dataFeedManager.subscribeKlines(
         config.exchange,
@@ -1550,8 +1653,227 @@ class ChartManager {
     } catch (e) {
       console.warn(`[ChartManager] Error loading chart ${id}:`, e);
     } finally {
-      if (reqToken === wrapper._loadToken && loader) {
+      if (reqToken === wrapper._loadToken && !wrapper.destroyed && loader) {
         loader.style.display = 'none';
+      }
+    }
+  }
+
+  _computeAndApplyStdIndicators(wrapper, candles, includeCustomPine = true) {
+    if (!wrapper || wrapper.destroyed || !candles || candles.length === 0) return;
+
+    const getInd = (id) => wrapper.config.indicators.find((ind) => ind.id === id);
+
+    // 1. Bollinger Bands
+    const bbInd = getInd('bb');
+    const hasBB = Boolean(bbInd && bbInd.enabled);
+    wrapper.bbSeries.upper.applyOptions({ visible: hasBB });
+    wrapper.bbSeries.middle.applyOptions({ visible: hasBB });
+    wrapper.bbSeries.lower.applyOptions({ visible: hasBB });
+    if (hasBB) {
+      const p = bbInd.params || {};
+      const bb = IndicatorsEngine.calculateBollingerBands(candles, p.period || 20, p.mult || 2.0, p.source || 'close');
+      wrapper.bbSeries.upper.setData(bb.upper);
+      wrapper.bbSeries.middle.setData(bb.middle);
+      wrapper.bbSeries.lower.setData(bb.lower);
+    } else {
+      wrapper.bbSeries.upper.setData([]);
+      wrapper.bbSeries.middle.setData([]);
+      wrapper.bbSeries.lower.setData([]);
+    }
+
+    // 2. Gaussian Channel (Overlay)
+    const gaussInd = getInd('gaussian');
+    const hasGauss = Boolean(gaussInd && gaussInd.enabled);
+    wrapper.gaussianSeries.upper.applyOptions({ visible: hasGauss });
+    wrapper.gaussianSeries.middle.applyOptions({ visible: hasGauss });
+    wrapper.gaussianSeries.lower.applyOptions({ visible: hasGauss });
+    if (hasGauss) {
+      const p = gaussInd.params || {};
+      const gc = IndicatorsEngine.calculateGaussianChannel(candles, p.period || 20, p.poles || 4, p.mult || 1.414);
+      wrapper.gaussianSeries.upper.setData(gc.upper);
+      wrapper.gaussianSeries.middle.setData(gc.middle);
+      wrapper.gaussianSeries.lower.setData(gc.lower);
+    } else {
+      wrapper.gaussianSeries.upper.setData([]);
+      wrapper.gaussianSeries.middle.setData([]);
+      wrapper.gaussianSeries.lower.setData([]);
+    }
+
+    // 3. RSI
+    const rsiInd = getInd('rsi');
+    const hasRSI = Boolean(rsiInd && rsiInd.enabled);
+    wrapper.rsiSeries.applyOptions({ visible: hasRSI });
+    if (hasRSI) {
+      const p = rsiInd.params || {};
+      const rsi = IndicatorsEngine.calculateRSI(candles, p.length || 14, p.source || 'close');
+      wrapper.rsiSeries.setData(rsi);
+      wrapper._lastRsiVal = rsi.length > 0 ? rsi[rsi.length - 1].value : undefined;
+    } else {
+      wrapper.rsiSeries.setData([]);
+      wrapper._lastRsiVal = undefined;
+    }
+
+    // 4. Stochastic RSI
+    const stochInd = getInd('stochrsi');
+    const hasStochRSI = Boolean(stochInd && stochInd.enabled);
+    wrapper.stochRsiSeries.k.applyOptions({ visible: hasStochRSI });
+    wrapper.stochRsiSeries.d.applyOptions({ visible: hasStochRSI });
+    if (hasStochRSI) {
+      const p = stochInd.params || {};
+      const stoch = IndicatorsEngine.calculateStochRSI(
+        candles,
+        p.rsiPeriod || 14,
+        p.stochPeriod || 14,
+        p.smoothK || 3,
+        p.smoothD || 3
+      );
+      wrapper.stochRsiSeries.k.setData(stoch.k);
+      wrapper.stochRsiSeries.d.setData(stoch.d);
+      wrapper._lastStochRsiVal = stoch.k.length > 0 ? stoch.k[stoch.k.length - 1].value : undefined;
+    } else {
+      wrapper.stochRsiSeries.k.setData([]);
+      wrapper.stochRsiSeries.d.setData([]);
+      wrapper._lastStochRsiVal = undefined;
+    }
+
+    // 5. MACD
+    const macdInd = getInd('macd');
+    const hasMACD = Boolean(macdInd && macdInd.enabled);
+    wrapper.macdSeries.line.applyOptions({ visible: hasMACD });
+    wrapper.macdSeries.signal.applyOptions({ visible: hasMACD });
+    wrapper.macdSeries.hist.applyOptions({ visible: hasMACD });
+    if (hasMACD) {
+      const p = macdInd.params || {};
+      const macd = IndicatorsEngine.calculateMACD(candles, p.fast || 12, p.slow || 26, p.signal || 9, p.source || 'close');
+      wrapper.macdSeries.line.setData(macd.macd);
+      wrapper.macdSeries.signal.setData(macd.signal);
+      wrapper.macdSeries.hist.setData(macd.hist);
+      wrapper._lastMacdVal = macd.macd.length > 0 ? macd.macd[macd.macd.length - 1].value : undefined;
+    } else {
+      wrapper.macdSeries.line.setData([]);
+      wrapper.macdSeries.signal.setData([]);
+      wrapper.macdSeries.hist.setData([]);
+      wrapper._lastMacdVal = undefined;
+    }
+
+    // 6. Fractal Harmonic
+    const fracInd = getInd('fractal');
+    const hasFractal = Boolean(fracInd && fracInd.enabled);
+    wrapper.fractalSeries.applyOptions({ visible: hasFractal });
+    let fractalSignals = [];
+    if (hasFractal) {
+      const fh = IndicatorsEngine.calculateFractalHarmonic(candles, fracInd.params || {});
+      wrapper.fractalSeries.setData(fh.oscillator);
+      wrapper._lastFractalVal = fh.oscillator.length > 0 ? fh.oscillator[fh.oscillator.length - 1].value : undefined;
+      fractalSignals = fh.signals || [];
+    } else {
+      wrapper.fractalSeries.setData([]);
+      wrapper._lastFractalVal = undefined;
+    }
+
+    // 7. Adaptive EFV (Energy, Frequency, Vibration)
+    const efvInd = getInd('adptefv');
+    const hasAdaptEFV = Boolean(efvInd && efvInd.enabled);
+    wrapper.adptefvSeries.composite.applyOptions({ visible: hasAdaptEFV });
+    wrapper.adptefvSeries.energy.applyOptions({ visible: hasAdaptEFV });
+    let efvSignals = [];
+    if (hasAdaptEFV) {
+      const efv = IndicatorsEngine.calculateAdaptiveEFV(candles, efvInd.params || {});
+      wrapper.adptefvSeries.composite.setData(efv.composite);
+      wrapper.adptefvSeries.energy.setData(efv.energy);
+      wrapper._lastAdaptEfvVal = efv.composite.length > 0 ? efv.composite[efv.composite.length - 1].value : undefined;
+      efvSignals = efv.signals || [];
+    } else {
+      wrapper.adptefvSeries.composite.setData([]);
+      wrapper.adptefvSeries.energy.setData([]);
+      wrapper._lastAdaptEfvVal = undefined;
+    }
+
+    // 8. BTC Confluence & Pi Cycle 2
+    const piInd = getInd('picycle');
+    const hasPiCycle = Boolean(piInd && piInd.enabled);
+    wrapper.picycleSeries.combined.applyOptions({ visible: hasPiCycle });
+    wrapper.picycleSeries.piCycle.applyOptions({ visible: hasPiCycle });
+    wrapper.picycleSeries.posSize.applyOptions({ visible: hasPiCycle });
+    let piSignals = [];
+    if (hasPiCycle) {
+      const pc = IndicatorsEngine.calculateBtcConfluencePiCycle(candles, piInd.params || {});
+      wrapper.picycleSeries.combined.setData(pc.combined);
+      wrapper.picycleSeries.piCycle.setData(pc.piCycle);
+      wrapper.picycleSeries.posSize.setData(pc.positionSize);
+      wrapper._lastPiCycleVal = pc.combined.length > 0 ? pc.combined[pc.combined.length - 1].value : undefined;
+      piSignals = pc.signals || [];
+    } else {
+      wrapper.picycleSeries.combined.setData([]);
+      wrapper.picycleSeries.piCycle.setData([]);
+      wrapper.picycleSeries.posSize.setData([]);
+      wrapper._lastPiCycleVal = undefined;
+    }
+
+    // Markers for signals on main series
+    const markers = [];
+    if (hasFractal) {
+      fractalSignals.forEach((s) => {
+        markers.push({
+          time: s.time,
+          position: s.type === 'BUY' ? 'belowBar' : 'aboveBar',
+          color: s.type === 'BUY' ? '#00E676' : '#FF1744',
+          shape: s.type === 'BUY' ? 'arrowUp' : 'arrowDown',
+          text: `Fractal ${s.type}`
+        });
+      });
+    }
+    if (hasAdaptEFV) {
+      efvSignals.forEach((s) => {
+        const isBuy = s.type.includes('BUY');
+        const isStrong = s.type.includes('STRONG');
+        markers.push({
+          time: s.time,
+          position: isBuy ? 'belowBar' : 'aboveBar',
+          color: isStrong ? (isBuy ? '#00E676' : '#FF1744') : (isBuy ? '#26A69A' : '#EF5350'),
+          shape: isBuy ? 'arrowUp' : 'arrowDown',
+          text: isStrong ? (isBuy ? 'Strong BUY' : 'Strong SELL') : (isBuy ? 'BUY' : 'SELL')
+        });
+      });
+    }
+    if (hasPiCycle) {
+      piSignals.forEach((s) => {
+        let pos = 'belowBar', color = '#00E676', shape = 'arrowUp', text = 'Pi Long';
+        if (s.type === 'LONG') {
+          pos = 'belowBar';
+          color = '#00E676';
+          shape = 'arrowUp';
+          text = `Long (${s.size}%)`;
+        } else if (s.type === 'SHORT') {
+          pos = 'aboveBar';
+          color = '#FF1744';
+          shape = 'arrowDown';
+          text = `Short (${s.size}%)`;
+        } else if (s.type === 'PI_TOP') {
+          pos = 'aboveBar';
+          color = '#E040FB';
+          shape = 'circle';
+          text = '🔥 PI CYCLE TOP';
+        } else if (s.type === 'PI_BOTTOM') {
+          pos = 'belowBar';
+          color = '#00E5FF';
+          shape = 'circle';
+          text = '🟢 PI CYCLE BOTTOM';
+        }
+        markers.push({ time: s.time, position: pos, color, shape, text });
+      });
+    }
+    wrapper.stdMarkers = markers;
+    this.syncChartMarkers(wrapper);
+
+    // 9. Custom Pine Script Indicators
+    if (wrapper.customPineSeries && wrapper.customPineSeries.length > 0) {
+      wrapper.customPineSeries.forEach((item) => {
+        try { item.series.applyOptions({ visible: true }); } catch {}
+      });
+      if (includeCustomPine) {
+        this.reapplyCustomPineScripts(wrapper);
       }
     }
   }
@@ -1571,6 +1893,14 @@ class ChartManager {
       }
     } else if (wrapper.config.chartType === 'line' || wrapper.config.chartType === 'area') {
       displayCandles = candles.map((c) => ({ time: c.time, value: c.close }));
+    } else {
+      displayCandles = candles.map((c) => ({
+        time: c.time,
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close
+      }));
     }
 
     wrapper.mainSeries.setData(displayCandles);
@@ -1609,190 +1939,7 @@ class ChartManager {
 
     // Indicators calculations
     if (!this.hideAllIndicators) {
-      // 1. Bollinger Bands
-      const hasBB = wrapper.config.indicators.some((ind) => ind.id === 'bb' && ind.enabled);
-      wrapper.bbSeries.upper.applyOptions({ visible: hasBB });
-      wrapper.bbSeries.middle.applyOptions({ visible: hasBB });
-      wrapper.bbSeries.lower.applyOptions({ visible: hasBB });
-      if (hasBB) {
-        const bb = IndicatorsEngine.calculateBollingerBands(candles, 20, 2.0);
-        wrapper.bbSeries.upper.setData(bb.upper);
-        wrapper.bbSeries.middle.setData(bb.middle);
-        wrapper.bbSeries.lower.setData(bb.lower);
-      } else {
-        wrapper.bbSeries.upper.setData([]);
-        wrapper.bbSeries.middle.setData([]);
-        wrapper.bbSeries.lower.setData([]);
-      }
-
-      // 2. Gaussian Channel (Overlay)
-      const hasGauss = wrapper.config.indicators.some((ind) => ind.id === 'gaussian' && ind.enabled);
-      wrapper.gaussianSeries.upper.applyOptions({ visible: hasGauss });
-      wrapper.gaussianSeries.middle.applyOptions({ visible: hasGauss });
-      wrapper.gaussianSeries.lower.applyOptions({ visible: hasGauss });
-      if (hasGauss) {
-        const gc = IndicatorsEngine.calculateGaussianChannel(candles, 20, 4, 1.414);
-        wrapper.gaussianSeries.upper.setData(gc.upper);
-        wrapper.gaussianSeries.middle.setData(gc.middle);
-        wrapper.gaussianSeries.lower.setData(gc.lower);
-      } else {
-        wrapper.gaussianSeries.upper.setData([]);
-        wrapper.gaussianSeries.middle.setData([]);
-        wrapper.gaussianSeries.lower.setData([]);
-      }
-
-      // 3. RSI
-      const hasRSI = wrapper.config.indicators.some((ind) => ind.id === 'rsi' && ind.enabled);
-      wrapper.rsiSeries.applyOptions({ visible: hasRSI });
-      if (hasRSI) {
-        const rsi = IndicatorsEngine.calculateRSI(candles, 14);
-        wrapper.rsiSeries.setData(rsi);
-        if (rsi.length > 0) wrapper._lastRsiVal = rsi[rsi.length - 1].value;
-      } else {
-        wrapper.rsiSeries.setData([]);
-        wrapper._lastRsiVal = undefined;
-      }
-
-      // 4. Stochastic RSI
-      const hasStochRSI = wrapper.config.indicators.some((ind) => ind.id === 'stochrsi' && ind.enabled);
-      wrapper.stochRsiSeries.k.applyOptions({ visible: hasStochRSI });
-      wrapper.stochRsiSeries.d.applyOptions({ visible: hasStochRSI });
-      if (hasStochRSI) {
-        const stoch = IndicatorsEngine.calculateStochRSI(candles, 14, 14, 3, 3);
-        wrapper.stochRsiSeries.k.setData(stoch.k);
-        wrapper.stochRsiSeries.d.setData(stoch.d);
-      } else {
-        wrapper.stochRsiSeries.k.setData([]);
-        wrapper.stochRsiSeries.d.setData([]);
-      }
-
-      // 5. MACD
-      const hasMACD = wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled);
-      wrapper.macdSeries.line.applyOptions({ visible: hasMACD });
-      wrapper.macdSeries.signal.applyOptions({ visible: hasMACD });
-      wrapper.macdSeries.hist.applyOptions({ visible: hasMACD });
-      if (hasMACD) {
-        const macd = IndicatorsEngine.calculateMACD(candles, 12, 26, 9);
-        wrapper.macdSeries.line.setData(macd.macd);
-        wrapper.macdSeries.signal.setData(macd.signal);
-        wrapper.macdSeries.hist.setData(macd.hist);
-        if (macd.macd.length > 0) wrapper._lastMacdVal = macd.macd[macd.macd.length - 1].value;
-      } else {
-        wrapper.macdSeries.line.setData([]);
-        wrapper.macdSeries.signal.setData([]);
-        wrapper.macdSeries.hist.setData([]);
-        wrapper._lastMacdVal = undefined;
-      }
-
-      // 6. Fractal Harmonic
-      const hasFractal = wrapper.config.indicators.some((ind) => ind.id === 'fractal' && ind.enabled);
-      wrapper.fractalSeries.applyOptions({ visible: hasFractal });
-      let fractalSignals = [];
-      if (hasFractal) {
-        const fh = IndicatorsEngine.calculateFractalHarmonic(candles);
-        wrapper.fractalSeries.setData(fh.oscillator);
-        fractalSignals = fh.signals || [];
-      } else {
-        wrapper.fractalSeries.setData([]);
-      }
-
-      // 7. Adaptive EFV (Energy, Frequency, Vibration)
-      const hasAdaptEFV = wrapper.config.indicators.some((ind) => ind.id === 'adptefv' && ind.enabled);
-      wrapper.adptefvSeries.composite.applyOptions({ visible: hasAdaptEFV });
-      wrapper.adptefvSeries.energy.applyOptions({ visible: hasAdaptEFV });
-      let efvSignals = [];
-      if (hasAdaptEFV) {
-        const efv = IndicatorsEngine.calculateAdaptiveEFV(candles);
-        wrapper.adptefvSeries.composite.setData(efv.composite);
-        wrapper.adptefvSeries.energy.setData(efv.energy);
-        efvSignals = efv.signals || [];
-      } else {
-        wrapper.adptefvSeries.composite.setData([]);
-        wrapper.adptefvSeries.energy.setData([]);
-      }
-
-      // 8. BTC Confluence & Pi Cycle 2
-      const hasPiCycle = wrapper.config.indicators.some((ind) => ind.id === 'picycle' && ind.enabled);
-      wrapper.picycleSeries.combined.applyOptions({ visible: hasPiCycle });
-      wrapper.picycleSeries.piCycle.applyOptions({ visible: hasPiCycle });
-      wrapper.picycleSeries.posSize.applyOptions({ visible: hasPiCycle });
-      let piSignals = [];
-      if (hasPiCycle) {
-        const pc = IndicatorsEngine.calculateBtcConfluencePiCycle(candles);
-        wrapper.picycleSeries.combined.setData(pc.combined);
-        wrapper.picycleSeries.piCycle.setData(pc.piCycle);
-        wrapper.picycleSeries.posSize.setData(pc.positionSize);
-        piSignals = pc.signals || [];
-      } else {
-        wrapper.picycleSeries.combined.setData([]);
-        wrapper.picycleSeries.piCycle.setData([]);
-        wrapper.picycleSeries.posSize.setData([]);
-      }
-
-      // Markers for signals on main series
-      const markers = [];
-      if (hasFractal) {
-        fractalSignals.forEach((s) => {
-          markers.push({
-            time: s.time,
-            position: s.type === 'BUY' ? 'belowBar' : 'aboveBar',
-            color: s.type === 'BUY' ? '#00E676' : '#FF1744',
-            shape: s.type === 'BUY' ? 'arrowUp' : 'arrowDown',
-            text: `Fractal ${s.type}`
-          });
-        });
-      }
-      if (hasAdaptEFV) {
-        efvSignals.forEach((s) => {
-          const isBuy = s.type.includes('BUY');
-          const isStrong = s.type.includes('STRONG');
-          markers.push({
-            time: s.time,
-            position: isBuy ? 'belowBar' : 'aboveBar',
-            color: isStrong ? (isBuy ? '#00E676' : '#FF1744') : (isBuy ? '#26A69A' : '#EF5350'),
-            shape: isBuy ? 'arrowUp' : 'arrowDown',
-            text: isStrong ? (isBuy ? 'Strong BUY' : 'Strong SELL') : (isBuy ? 'BUY' : 'SELL')
-          });
-        });
-      }
-      if (hasPiCycle) {
-        piSignals.forEach((s) => {
-          let pos = 'belowBar', color = '#00E676', shape = 'arrowUp', text = 'Pi Long';
-          if (s.type === 'LONG') {
-            pos = 'belowBar';
-            color = '#00E676';
-            shape = 'arrowUp';
-            text = `Long (${s.size}%)`;
-          } else if (s.type === 'SHORT') {
-            pos = 'aboveBar';
-            color = '#FF1744';
-            shape = 'arrowDown';
-            text = `Short (${s.size}%)`;
-          } else if (s.type === 'PI_TOP') {
-            pos = 'aboveBar';
-            color = '#E040FB';
-            shape = 'circle';
-            text = '🔥 PI CYCLE TOP';
-          } else if (s.type === 'PI_BOTTOM') {
-            pos = 'belowBar';
-            color = '#00E5FF';
-            shape = 'circle';
-            text = '🟢 PI CYCLE BOTTOM';
-          }
-          markers.push({
-            time: s.time,
-            position: pos,
-            color: color,
-            shape: shape,
-            text: text
-          });
-        });
-      }
-      wrapper.stdMarkers = markers;
-      this.syncChartMarkers(wrapper);
-
-      // 9. Custom Pine Script Indicators
-      this.reapplyCustomPineScripts(wrapper);
+      this._computeAndApplyStdIndicators(wrapper, candles, true);
     } else {
       // Clear and hide all indicators in Clean Mode
       wrapper.volumeSeries.applyOptions({ visible: false });
@@ -1833,11 +1980,18 @@ class ChartManager {
       wrapper.picycleSeries.combined.setData([]);
       wrapper.picycleSeries.piCycle.setData([]);
       wrapper.picycleSeries.posSize.setData([]);
+      if (wrapper.customPineSeries && wrapper.customPineSeries.length > 0) {
+        wrapper.customPineSeries.forEach((item) => {
+          try { item.series.applyOptions({ visible: false }); } catch {}
+        });
+      }
       wrapper.mainSeries.setMarkers([]);
     }
 
     // Update indicator pill bar DOM
     this.updateIndicatorBarDOM(wrapper);
+
+    if (!this.isChartVisible(wrapper.id)) return;
 
     // Update Header Price Ticker
     const lastCandle = candles[candles.length - 1];
@@ -1859,11 +2013,15 @@ class ChartManager {
   }
 
   handleLiveCandle(wrapper, liveCandle) {
-    if (!liveCandle) return;
+    if (!liveCandle || !wrapper || wrapper.destroyed) return;
     const bucketTime = DataFeedManager.getBucketTime(liveCandle.time, wrapper.config.interval);
     let barToUpdate = {
-      ...liveCandle,
-      time: bucketTime
+      time: bucketTime,
+      open: liveCandle.open,
+      high: liveCandle.high,
+      low: liveCandle.low,
+      close: liveCandle.close,
+      volume: liveCandle.volume
     };
     let isNewBar = false;
 
@@ -1881,7 +2039,6 @@ class ChartManager {
         } else if (typeof liveCandle.volume === 'number' && !liveCandle.isSynthetic) {
           last.volume = liveCandle.volume;
         }
-        last.color = last.close >= last.open ? '#089981' : '#f23645';
         barToUpdate = last;
       } else if (bucketTime > last.time) {
         isNewBar = true;
@@ -1892,7 +2049,7 @@ class ChartManager {
       }
     }
 
-    // Update main series
+    // Update main series (do NOT pass bar.color so user candle palette applies to live bars)
     try {
       const chartType = wrapper.config?.chartType || 'candlestick';
       if (chartType === 'line' || chartType === 'area') {
@@ -1919,7 +2076,13 @@ class ChartManager {
         wrapper._lastHaBar = haBar;
         wrapper.mainSeries.update(haBar);
       } else {
-        wrapper.mainSeries.update(barToUpdate);
+        wrapper.mainSeries.update({
+          time: barToUpdate.time,
+          open: barToUpdate.open,
+          high: barToUpdate.high,
+          low: barToUpdate.low,
+          close: barToUpdate.close
+        });
       }
     } catch (e) {}
 
@@ -1936,80 +2099,55 @@ class ChartManager {
       } catch (e) {}
     }
 
-    // Throttled live indicator refresh (on new bar or every 2 seconds)
-    const now = Date.now();
-    if (isNewBar || (now - (wrapper._lastLiveIndUpdate || 0) > 2000)) {
-      wrapper._lastLiveIndUpdate = now;
-      this.updateLiveIndicators(wrapper);
-    }
-
     // Check alerts (only on authentic live ticks)
     if (!liveCandle.isFallback && !liveCandle.isSynthetic && window.alertsManager) {
       window.alertsManager.checkPrice(wrapper.config.symbol, liveCandle.close);
     }
-
-    // Update header ticker
-    this.updateHeaderTicker(wrapper.id, liveCandle);
 
     // Update watchlist live price if matching
     if (window.app && window.app.updateWatchlistTicker) {
       window.app.updateWatchlistTicker(wrapper.config.symbol, liveCandle.close);
     }
 
-    // Refresh AMT overlays if active
+    // Skip heavy DOM/indicator/canvas renders for hidden cells
+    if (!this.isChartVisible(wrapper.id)) return;
+
+    // Throttled live indicator refresh (on new bar or every 2 seconds)
+    const now = Date.now();
+    if (isNewBar || (now - (wrapper._lastLiveIndUpdate || 0) > 2000)) {
+      wrapper._lastLiveIndUpdate = now;
+      this.updateLiveIndicators(wrapper, isNewBar);
+    }
+
+    // Update header ticker using aggregated barToUpdate
+    this.updateHeaderTicker(wrapper.id, barToUpdate);
+
+    // Coalesce AMT overlays + scale labels if active
     if (wrapper.config.indicators.some((i) => (i.id === 'vpvr' || i.id === 'tpo') && i.enabled)) {
-      requestAnimationFrame(() => this.renderAuctionMarketTheory(wrapper));
+      this.scheduleOverlayRender(wrapper);
     }
   }
 
-  updateLiveIndicators(wrapper) {
-    if (!wrapper || !wrapper.candles || wrapper.candles.length < 2 || this.hideAllIndicators) return;
-    const candles = wrapper.candles;
-
-    if (wrapper.config.indicators.some((ind) => ind.id === 'bb' && ind.enabled)) {
-      try {
-        const bb = IndicatorsEngine.calculateBollingerBands(candles, 20, 2.0);
-        wrapper.bbSeries.upper.setData(bb.upper);
-        wrapper.bbSeries.middle.setData(bb.middle);
-        wrapper.bbSeries.lower.setData(bb.lower);
-      } catch (e) {}
-    }
-
-    if (wrapper.config.indicators.some((ind) => ind.id === 'rsi' && ind.enabled)) {
-      try {
-        const rsiData = IndicatorsEngine.calculateRSI(candles, 14);
-        wrapper.rsiSeries.setData(rsiData);
-        if (rsiData.length > 0) wrapper._lastRsiVal = rsiData[rsiData.length - 1].value;
-      } catch (e) {}
-    }
-
-    if (wrapper.config.indicators.some((ind) => ind.id === 'macd' && ind.enabled)) {
-      try {
-        const macdData = IndicatorsEngine.calculateMACD(candles, 12, 26, 9);
-        wrapper.macdSeries.line.setData(macdData.macd);
-        wrapper.macdSeries.signal.setData(macdData.signal);
-        wrapper.macdSeries.hist.setData(macdData.hist);
-        if (macdData.macd.length > 0) wrapper._lastMacdVal = macdData.macd[macdData.macd.length - 1].value;
-      } catch (e) {
-        console.warn(`[ChartManager] Live MACD update error for chart ${wrapper.id}:`, e);
-      }
-    }
-
+  updateLiveIndicators(wrapper, isNewBar = false) {
+    if (!wrapper || wrapper.destroyed || !wrapper.candles || wrapper.candles.length < 2 || this.hideAllIndicators) return;
+    this._computeAndApplyStdIndicators(wrapper, wrapper.candles, isNewBar);
     this.updateSubPaneScaleLabels(wrapper);
   }
 
   updateHeaderTicker(id, candle) {
-    const tickerEl = document.getElementById(`ticker-${id}`);
-    if (!tickerEl || !candle) return;
+    const wrapper = this.charts.get(id);
+    const tickerEl = wrapper?.tickerEl || document.getElementById(`ticker-${id}`);
+    if (!tickerEl || !candle || !Number.isFinite(candle.close)) return;
 
-    const priceEl = tickerEl.querySelector('.price-val');
-    const changeEl = tickerEl.querySelector('.change-val');
+    const priceEl = wrapper?.tickerPriceEl || tickerEl.querySelector('.price-val');
+    const changeEl = wrapper?.tickerChangeEl || tickerEl.querySelector('.change-val');
+    if (!priceEl || !changeEl) return;
 
     const formattedPrice = candle.close >= 1
       ? candle.close.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })
       : candle.close.toFixed(6);
 
-    const changePct = ((candle.close - candle.open) / candle.open) * 100;
+    const changePct = candle.open > 0 ? ((candle.close - candle.open) / candle.open) * 100 : 0;
     const isUp = candle.close >= candle.open;
 
     priceEl.textContent = `$${formattedPrice}`;
@@ -2019,21 +2157,42 @@ class ChartManager {
     changeEl.className = `change-val ${isUp ? 'up' : 'down'}`;
 
     if (id === this.activeChartId && window.mobileManager) {
-      window.mobileManager.updateHeaderPrice(formattedPrice, changePct, isUp);
+      window.mobileManager.updateHeaderPrice(formattedPrice, isUp);
     }
   }
 
   /**
-   * Add a custom Pine Script indicator to chart
+   * Add a custom Pine Script indicator to chart (async Worker execution)
    */
-  addCustomPineIndicator(chartId, compiledScript) {
+  async addCustomPineIndicator(chartId, compiledScript) {
     const wrapper = this.charts.get(chartId);
-    if (!wrapper || !wrapper.candles) return;
+    if (!wrapper || wrapper.destroyed || !wrapper.candles) return;
 
-    const execResult = window.pineEngine.execute(compiledScript, wrapper.candles);
-    if (!execResult) return;
+    const execResult = await window.pineEngine.execute(compiledScript, wrapper.candles);
+    if (!execResult || wrapper.destroyed) return;
 
     if (!wrapper.customPineSeries) wrapper.customPineSeries = [];
+    if (!wrapper.pineMarkersMap) wrapper.pineMarkersMap = new Map();
+
+    const scriptKey = compiledScript.id || `pine_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const createdHlines = [];
+
+    // Apply horizontal lines if any
+    if (execResult.hlines && execResult.hlines.length > 0) {
+      execResult.hlines.forEach((hl) => {
+        try {
+          const lineRef = wrapper.mainSeries.createPriceLine({
+            price: hl.price,
+            color: hl.color || '#787B86',
+            lineWidth: 1,
+            lineStyle: 2,
+            axisLabelVisible: true,
+            title: hl.title
+          });
+          createdHlines.push(lineRef);
+        } catch (e) {}
+      });
+    }
 
     // Create line series for each plot
     execResult.plots.forEach((p, plotIdx) => {
@@ -2044,63 +2203,69 @@ class ChartManager {
         title: p.title
       };
       if (!isOverlay) {
-        seriesOpts.priceScaleId = 'pine_osc_' + (compiledScript.id || chartId);
+        seriesOpts.priceScaleId = 'pine_osc_' + scriptKey;
         seriesOpts.scaleMargins = { top: 0.75, bottom: 0.02 };
       }
       const line = wrapper.chart.addLineSeries(seriesOpts);
       line.setData(p.data);
       wrapper.customPineSeries.push({
+        scriptKey,
         series: line,
         plotIndex: plotIdx,
         title: p.title,
-        compiledScript
+        compiledScript,
+        hlines: plotIdx === 0 ? createdHlines : []
       });
     });
 
-    // Apply horizontal lines if any
-    if (execResult.hlines && execResult.hlines.length > 0) {
-      execResult.hlines.forEach((hl) => {
-        try {
-          wrapper.mainSeries.createPriceLine({
-            price: hl.price,
-            color: hl.color || '#787B86',
-            lineWidth: 1,
-            lineStyle: 2,
-            axisLabelVisible: true,
-            title: hl.title
-          });
-        } catch (e) {}
-      });
-    }
-
-    // Apply markers
-    wrapper.pineMarkers = execResult.markers || [];
+    // Merge markers per scriptKey
+    wrapper.pineMarkersMap.set(scriptKey, execResult.markers || []);
     this.syncChartMarkers(wrapper);
   }
 
-  reapplyCustomPineScripts(wrapper) {
-    if (!wrapper.customPineSeries || wrapper.customPineSeries.length === 0) return;
+  async reapplyCustomPineScripts(wrapper) {
+    if (!wrapper || wrapper.destroyed || !wrapper.customPineSeries || wrapper.customPineSeries.length === 0) return;
+
+    // Group plots by scriptKey so each unique script executes ONCE per refresh
+    const groups = new Map();
     wrapper.customPineSeries.forEach((item) => {
-      if (item.compiledScript) {
-        const exec = window.pineEngine.execute(item.compiledScript, wrapper.candles);
+      if (!item.compiledScript) return;
+      const key = item.scriptKey || 'default';
+      if (!groups.has(key)) {
+        groups.set(key, { compiledScript: item.compiledScript, items: [] });
+      }
+      groups.get(key).items.push(item);
+    });
+
+    if (!wrapper.pineMarkersMap) wrapper.pineMarkersMap = new Map();
+
+    for (const [key, group] of groups.entries()) {
+      const exec = await window.pineEngine.execute(group.compiledScript, wrapper.candles);
+      if (wrapper.destroyed) return;
+      group.items.forEach((item) => {
         const pIdx = item.plotIndex || 0;
         if (exec && exec.plots && exec.plots[pIdx]) {
           item.series.setData(exec.plots[pIdx].data);
         } else {
           item.series.setData([]);
         }
-        if (exec && exec.markers && exec.markers.length > 0) {
-          wrapper.pineMarkers = exec.markers;
-          this.syncChartMarkers(wrapper);
-        }
-      }
-    });
+      });
+      wrapper.pineMarkersMap.set(key, (exec && exec.markers) ? exec.markers : []);
+    }
+    this.syncChartMarkers(wrapper);
   }
 
   syncChartMarkers(wrapper) {
     if (!wrapper || !wrapper.mainSeries) return;
     const stdMarkers = wrapper.stdMarkers || [];
-    const pineMarkers = wrapper.pineMarkers || [];
+    const pineMarkers = [];
+    if (wrapper.pineMarkersMap && wrapper.pineMarkersMap.size > 0) {
+      wrapper.pineMarkersMap.forEach((arr) => {
+        if (Array.isArray(arr) && arr.length > 0) pineMarkers.push(...arr);
+      });
+    } else if (wrapper.pineMarkers) {
+      pineMarkers.push(...wrapper.pineMarkers);
+    }
     const combined = [...stdMarkers, ...pineMarkers];
     if (combined.length > 0) {
       combined.sort((a, b) => a.time - b.time);
@@ -2118,6 +2283,7 @@ class ChartManager {
     this.soloChartId = null;
     this.container.className = `grid-layout layout-${layoutKey}`;
     this.updateVisibilityByLayout();
+    this.ensureVisibleChartsLoaded();
     this.reflowAllCharts();
   }
 
@@ -2127,40 +2293,19 @@ class ChartManager {
     this.soloChartId = null;
     this.container.className = `grid-layout layout-${layoutKey}`;
     this.updateVisibilityByLayout();
+    this.ensureVisibleChartsLoaded();
     this.reflowAllCharts();
   }
 
   updateVisibilityByLayout() {
-    const limits = {
-      '1x1': 1,
-      '2x2': 4,
-      '2x4': 8,
-      '4x2': 8,
-      '3x3': 9,
-      '4x4': 16
-    };
-
     for (let i = 0; i < 16; i++) {
-      const cell = document.getElementById(`chart-cell-${i}`);
+      const wrapper = this.charts.get(i);
+      const cell = wrapper?.cellEl || document.getElementById(`chart-cell-${i}`);
       if (!cell) continue;
 
-      if (this.soloChartId !== null) {
-        // Solo view mode
-        cell.style.display = i === this.soloChartId ? 'flex' : 'none';
-        cell.classList.toggle('solo-expanded', i === this.soloChartId);
-      } else if (this.screenMode === 'screen1') {
-        // Dual screen 1: Show charts 0 to 7
-        cell.style.display = i < 8 ? 'flex' : 'none';
-        cell.classList.remove('solo-expanded');
-      } else if (this.screenMode === 'screen2') {
-        // Dual screen 2: Show charts 8 to 15
-        cell.style.display = (i >= 8 && i < 16) ? 'flex' : 'none';
-        cell.classList.remove('solo-expanded');
-      } else {
-        const maxCount = limits[this.activeLayout] || 16;
-        cell.style.display = i < maxCount ? 'flex' : 'none';
-        cell.classList.remove('solo-expanded');
-      }
+      const visible = this.isChartVisible(i);
+      cell.style.display = visible ? 'flex' : 'none';
+      cell.classList.toggle('solo-expanded', this.soloChartId !== null && i === this.soloChartId);
     }
   }
 
@@ -2173,6 +2318,7 @@ class ChartManager {
       this.soloChartId = id;
     }
     this.updateVisibilityByLayout();
+    this.ensureVisibleChartsLoaded();
     this.reflowAllCharts();
   }
 
@@ -2197,25 +2343,28 @@ class ChartManager {
   syncExternalCrosshair(time) {
     if (this.isSyncingCrosshair) return;
     this.isSyncingCrosshair = true;
-    this.charts.forEach((wrapper) => {
-      if (!wrapper.chart || !wrapper.candles || wrapper.candles.length === 0) return;
-      try {
-        if (!time) {
-          wrapper.chart.clearCrosshairPosition();
-        } else {
-          const candle = this.findCandleByTime(wrapper.candles, time);
-          const price = candle ? candle.close : wrapper.candles[wrapper.candles.length - 1].close;
-          wrapper.chart.setCrosshairPosition(price, time, wrapper.mainSeries);
-        }
-      } catch (e) {}
-    });
-    this.isSyncingCrosshair = false;
+    try {
+      this.charts.forEach((wrapper) => {
+        if (!wrapper.chart || wrapper.destroyed || !wrapper.candles || wrapper.candles.length === 0) return;
+        try {
+          if (!time) {
+            wrapper.chart.clearCrosshairPosition();
+          } else {
+            const candle = this.findCandleByTime(wrapper.candles, time);
+            const price = candle ? candle.close : wrapper.candles[wrapper.candles.length - 1].close;
+            wrapper.chart.setCrosshairPosition(price, time, wrapper.mainSeries);
+          }
+        } catch (e) {}
+      });
+    } finally {
+      this.isSyncingCrosshair = false;
+    }
   }
 
   /**
    * Set global timeframe across all 16 charts (preserves distinct MTF setup)
    */
-  async setGlobalInterval(interval) {
+  async setGlobalInterval(interval, persist = true) {
     // If not already in global override mode, save the current distinct MTF intervals
     if (!this.savedMtfIntervals) {
       this.savedMtfIntervals = new Map();
@@ -2227,11 +2376,11 @@ class ChartManager {
 
     const promises = [];
     this.charts.forEach((wrapper, id) => {
-      promises.push(this.changeChartInterval(id, interval, false));
+      promises.push(this.changeChartInterval(id, interval, false, false));
     });
     await Promise.all(promises);
 
-    if (window.app && window.app.saveCurrentState) {
+    if (persist && window.app && window.app.saveCurrentState) {
       window.app.saveCurrentState();
     }
   }
@@ -2268,7 +2417,7 @@ class ChartManager {
     const promises = [];
     this.charts.forEach((wrapper, id) => {
       const targetTf = getTargetTf(id);
-      promises.push(this.changeChartInterval(id, targetTf, false));
+      promises.push(this.changeChartInterval(id, targetTf, false, false));
     });
     await Promise.all(promises);
 
@@ -2347,7 +2496,15 @@ class ChartManager {
       document.querySelectorAll('.btn-global-tf').forEach((b) => b.classList.remove('active'));
     }
 
-    await this.loadChartData(wrapper);
+    if (this.isChartVisible(id)) {
+      await this.loadChartData(wrapper);
+    } else {
+      if (wrapper.unsubscribeWs) {
+        wrapper.unsubscribeWs();
+        wrapper.unsubscribeWs = null;
+      }
+      wrapper._isLoaded = false;
+    }
 
     // Propagate to other charts in the same color link group
     if (syncGroup && wrapper.config.linkGroup && wrapper.config.linkGroup !== 'none') {
@@ -2375,41 +2532,38 @@ class ChartManager {
     const wrapper = this.charts.get(id);
     if (!wrapper) return;
 
-    const sym = symbol.toUpperCase().replace('/', '');
-    let targetEx = (exchange || 'binance').toLowerCase();
+    const { sym, exchange: targetEx } = ChartManager.resolveExchange(symbol, exchange);
     const targetMarket = (marketType || 'spot').toLowerCase();
-
-    if (sym === 'BTC_USDT' || targetEx === 'gateio') {
-      targetEx = 'gateio';
-    } else if (sym === 'BTCUSD' || targetEx === 'bitstamp') {
-      targetEx = 'bitstamp';
-    } else if (sym === 'VVVUSDT' || sym === 'VVV') {
-      targetEx = 'bybit';
-    } else if (sym === 'DIEMUSDT' || sym === 'DIEM') {
-      targetEx = 'dex';
-    }
 
     wrapper.config.symbol = sym;
     wrapper.config.exchange = targetEx;
     wrapper.config.marketType = targetMarket;
 
-    const cell = document.getElementById(`chart-cell-${id}`);
-    if (cell) {
-      const symEl = cell.querySelector('.symbol-text');
-      const badgeEl = cell.querySelector('.exchange-badge');
-      if (symEl) symEl.textContent = sym;
-      if (badgeEl) badgeEl.textContent = targetEx === 'gateio' ? 'GATE.IO' : targetEx.toUpperCase();
+    const symEl = wrapper.symbolEl || document.querySelector(`#chart-cell-${id} .symbol-text`);
+    const badgeEl = wrapper.exchangeBadgeEl || document.querySelector(`#chart-cell-${id} .exchange-badge`);
+    if (symEl) symEl.textContent = sym;
+    if (badgeEl) badgeEl.textContent = targetEx === 'gateio' ? 'GATE.IO' : targetEx.toUpperCase();
+
+    if (this.isChartVisible(id)) {
+      await this.loadChartData(wrapper);
+      try {
+        wrapper.chart.priceScale('right').applyOptions({ autoScale: true });
+        wrapper.chart.timeScale().fitContent();
+      } catch (e) {}
+
+      if (window.drawingEngine) {
+        window.drawingEngine.renderChartDrawings(wrapper);
+      }
+    } else {
+      if (wrapper.unsubscribeWs) {
+        wrapper.unsubscribeWs();
+        wrapper.unsubscribeWs = null;
+      }
+      wrapper._isLoaded = false;
     }
 
-    await this.loadChartData(wrapper);
-
-    try {
-      wrapper.chart.priceScale('right').applyOptions({ autoScale: true });
-      wrapper.chart.timeScale().fitContent();
-    } catch (e) {}
-
-    if (window.drawingEngine) {
-      window.drawingEngine.renderChartDrawings(wrapper);
+    if (id === this.activeChartId && window.mobileManager) {
+      window.mobileManager.updateActiveChartUI(id);
     }
 
     // Propagate to other charts in the same color link group
@@ -2425,25 +2579,18 @@ class ChartManager {
         await Promise.all(groupPromises);
       }
     }
+
+    if (syncGroup && window.app && window.app.saveCurrentState) {
+      window.app.saveCurrentState();
+    }
   }
 
   /**
    * Change symbol across all charts with concurrent fetching and scale synchronization
    */
   async changeAllChartsSymbol(symbol, exchange = 'binance', marketType = 'spot') {
-    const sym = symbol.toUpperCase().replace('/', '');
-    let targetEx = (exchange || 'binance').toLowerCase();
+    const { sym, exchange: targetEx } = ChartManager.resolveExchange(symbol, exchange);
     const targetMarket = (marketType || 'spot').toLowerCase();
-
-    if (sym === 'BTC_USDT' || targetEx === 'gateio') {
-      targetEx = 'gateio';
-    } else if (sym === 'BTCUSD' || targetEx === 'bitstamp') {
-      targetEx = 'bitstamp';
-    } else if (sym === 'VVVUSDT' || sym === 'VVV') {
-      targetEx = 'bybit';
-    } else if (sym === 'DIEMUSDT' || sym === 'DIEM') {
-      targetEx = 'dex';
-    }
 
     const loadPromises = [];
     this.charts.forEach((wrapper, id) => {
@@ -2451,21 +2598,27 @@ class ChartManager {
       wrapper.config.exchange = targetEx;
       wrapper.config.marketType = targetMarket;
 
-      const cell = document.getElementById(`chart-cell-${id}`);
-      if (cell) {
-        const symEl = cell.querySelector('.symbol-text');
-        const badgeEl = cell.querySelector('.exchange-badge');
-        if (symEl) symEl.textContent = sym;
-        if (badgeEl) badgeEl.textContent = targetEx === 'gateio' ? 'GATE.IO' : targetEx.toUpperCase();
-      }
+      const symEl = wrapper.symbolEl || document.querySelector(`#chart-cell-${id} .symbol-text`);
+      const badgeEl = wrapper.exchangeBadgeEl || document.querySelector(`#chart-cell-${id} .exchange-badge`);
+      if (symEl) symEl.textContent = sym;
+      if (badgeEl) badgeEl.textContent = targetEx === 'gateio' ? 'GATE.IO' : targetEx.toUpperCase();
 
-      loadPromises.push(this.loadChartData(wrapper));
+      if (this.isChartVisible(id)) {
+        loadPromises.push(this.loadChartData(wrapper));
+      } else {
+        if (wrapper.unsubscribeWs) {
+          wrapper.unsubscribeWs();
+          wrapper.unsubscribeWs = null;
+        }
+        wrapper._isLoaded = false;
+      }
     });
 
     await Promise.all(loadPromises);
 
-    // After all data is loaded, ensure priceScale autoScale and fitContent are enforced
+    // After visible data is loaded, ensure priceScale autoScale and fitContent are enforced
     this.charts.forEach((wrapper) => {
+      if (!this.isChartVisible(wrapper.id)) return;
       try {
         wrapper.chart.priceScale('right').applyOptions({ autoScale: true });
         wrapper.chart.timeScale().fitContent();
@@ -2476,6 +2629,10 @@ class ChartManager {
       window.drawingEngine.renderAllCharts();
     }
 
+    if (window.mobileManager) {
+      window.mobileManager.updateActiveChartUI(this.activeChartId);
+    }
+
     if (window.app && window.app.saveCurrentState) {
       window.app.saveCurrentState();
     }
@@ -2484,11 +2641,18 @@ class ChartManager {
   /**
    * Toggle clean mode (hide/show indicators)
    */
-  toggleCleanMode() {
+  toggleCleanMode(broadcast = true) {
     this.hideAllIndicators = !this.hideAllIndicators;
     this.charts.forEach((wrapper) => {
-      this.applyDataToChart(wrapper, wrapper.candles, false);
+      if (wrapper._isLoaded && wrapper.candles && wrapper.candles.length > 0) {
+        this.applyDataToChart(wrapper, wrapper.candles, false);
+      } else {
+        this.updateIndicatorBarDOM(wrapper);
+      }
     });
+    if (broadcast && window.dualScreenManager && typeof window.dualScreenManager.broadcastCleanMode === 'function') {
+      window.dualScreenManager.broadcastCleanMode(this.hideAllIndicators);
+    }
     return this.hideAllIndicators;
   }
 
@@ -2506,7 +2670,7 @@ class ChartManager {
     if (window.drawingEngine) {
       const sym = wrapper.config.symbol.toUpperCase().replace('/', '');
       const validTime = lastCandle.time || Math.floor(Date.now() / 1000);
-      const newId = `draw_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
+      const newId = `draw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const list = window.drawingEngine.getDrawingsForSymbol(sym);
       const hDrawing = {
         id: newId,
@@ -2676,25 +2840,30 @@ class ChartManager {
    * 2. Institutional Session TPO (Market Profile) with 30-min letters (A-Z) and Naked POCs
    */
   renderAuctionMarketTheory(wrapper) {
-    if (!wrapper || !wrapper.chart) return;
-    if (this.hideAllIndicators) return;
-
-    const hasVPVR = wrapper.config?.indicators?.some((i) => i.id === 'vpvr' && i.enabled);
-    const hasTPO = wrapper.config?.indicators?.some((i) => i.id === 'tpo' && i.enabled);
-    if (!hasVPVR && !hasTPO) {
-      const canvas = wrapper.amtCanvas || document.getElementById(`amt-canvas-${wrapper.id}`);
+    if (!wrapper || !wrapper.chart || wrapper.destroyed) return;
+    const canvas = wrapper.amtCanvas || document.getElementById(`amt-canvas-${wrapper.id}`);
+    const clearAmtCanvas = () => {
       if (canvas && canvas.width > 0 && canvas.height > 0) {
         const ctx = canvas.getContext('2d');
         ctx.clearRect(0, 0, canvas.width, canvas.height);
       }
+    };
+
+    if (this.hideAllIndicators || !this.isChartVisible(wrapper.id)) {
+      clearAmtCanvas();
+      return;
+    }
+
+    const hasVPVR = wrapper.config?.indicators?.some((i) => i.id === 'vpvr' && i.enabled);
+    const hasTPO = wrapper.config?.indicators?.some((i) => i.id === 'tpo' && i.enabled);
+    if (!hasVPVR && !hasTPO) {
+      clearAmtCanvas();
       return;
     }
 
     if (!wrapper.candles || wrapper.candles.length === 0 || !window.VolumeProfileEngine) return;
-
-    const canvas = wrapper.amtCanvas || document.getElementById(`amt-canvas-${wrapper.id}`);
     if (!canvas) return;
-    const container = document.getElementById(`canvas-container-${wrapper.id}`);
+    const container = wrapper.canvasContainerEl || document.getElementById(`canvas-container-${wrapper.id}`);
     if (!container) return;
 
     const rect = container.getBoundingClientRect();
@@ -2867,13 +3036,12 @@ class ChartManager {
           }
 
           // TPO Letter Strings
+          ctx.save();
+          ctx.font = 'bold 8.5px monospace';
           sess.rows.forEach((row) => {
             if (row.tpoCount === 0) return;
             const yMid = wrapper.mainSeries.priceToCoordinate(row.priceMid);
             if (yMid === null || isNaN(yMid) || yMid < 0 || yMid > rect.height) return;
-
-            ctx.save();
-            ctx.font = 'bold 8.5px monospace';
 
             if (row.isPOC) {
               ctx.fillStyle = '#FF9800'; // Gold POC
@@ -2886,8 +3054,8 @@ class ChartManager {
             }
 
             ctx.fillText(row.letterString, startX + 2, yMid + 3);
-            ctx.restore();
           });
+          ctx.restore();
 
           // Naked POC (NPOC) ray
           if (sess.isNakedPOC) {
@@ -2945,6 +3113,15 @@ class ChartManager {
 
   destroyAll() {
     this.charts.forEach((wrapper) => {
+      wrapper.destroyed = true;
+      wrapper._loadToken = -1;
+      if (wrapper._activeDragCleanup) {
+        try { wrapper._activeDragCleanup(true); } catch (e) {}
+      }
+      if (wrapper._drawingResizeObserver) {
+        try { wrapper._drawingResizeObserver.disconnect(); } catch (e) {}
+        wrapper._drawingResizeObserver = null;
+      }
       if (wrapper.unsubscribeWs) wrapper.unsubscribeWs();
       if (wrapper.chart) wrapper.chart.remove();
     });

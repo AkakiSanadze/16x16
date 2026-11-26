@@ -10,8 +10,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16x16.png">
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=38">
-  <link rel="stylesheet" href="css/components.css?v=38">
+  <link rel="stylesheet" href="css/app.css?v=39">
+  <link rel="stylesheet" href="css/components.css?v=39">
   <style>
     body {
       background-color: var(--bg-primary);
@@ -202,6 +202,16 @@
       const selectThresh = document.getElementById('radar-threshold-select');
       const chkAudio = document.getElementById('radar-audio-chk');
 
+      function escapeHtml(str) {
+        if (str === null || str === undefined) return '';
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
       // Sync controls change to main window
       if (selectInd) {
         selectInd.addEventListener('change', (e) => {
@@ -225,6 +235,16 @@
         });
       }
 
+      if (chkAudio) {
+        chkAudio.addEventListener('change', (e) => {
+          const enabled = Boolean(e.target.checked);
+          if (channel) channel.postMessage({ type: 'SET_AUDIO_ENABLED', enabled });
+          if (window.opener && window.opener.confluenceRadar) {
+            window.opener.confluenceRadar.audioAlertEnabled = enabled;
+          }
+        });
+      }
+
       function updateUI(report) {
         if (!report) return;
 
@@ -240,10 +260,10 @@
           overallStatus.className = 'badge-status';
           if (report.consensus === 'full_bullish') {
             overallStatus.classList.add('bullish');
-            overallStatus.textContent = '100% BULLISH 🔥';
+            overallStatus.textContent = `${report.bullishPct}% BULLISH 🔥`;
           } else if (report.consensus === 'full_bearish') {
             overallStatus.classList.add('bearish');
-            overallStatus.textContent = '100% BEARISH 🚨';
+            overallStatus.textContent = `${report.bearishPct}% BEARISH 🚨`;
           } else if (report.consensus === 'strong_bullish') {
             overallStatus.classList.add('bullish');
             overallStatus.textContent = 'STRONG BULLISH 🟢';
@@ -262,10 +282,10 @@
             const stateIcon = d.state === 'bullish' ? '🟢' : (d.state === 'bearish' ? '🔴' : '⚪');
             return `
               <tr>
-                <td><strong>${d.interval}</strong></td>
-                <td><span style="font-weight: 600;">${d.symbol}</span></td>
-                <td><span class="badge-status ${badgeClass}">${stateIcon} ${d.state.toUpperCase()}</span></td>
-                <td style="color: var(--text-secondary); font-family: monospace; font-size: 11px;">${d.reason}</td>
+                <td><strong>${escapeHtml(d.interval)}</strong></td>
+                <td><span style="font-weight: 600;">${escapeHtml(d.symbol)}</span></td>
+                <td><span class="badge-status ${badgeClass}">${stateIcon} ${escapeHtml(String(d.state || '').toUpperCase())}</span></td>
+                <td style="color: var(--text-secondary); font-family: monospace; font-size: 11px;">${escapeHtml(d.reason)}</td>
               </tr>
             `;
           }).join('');
@@ -280,20 +300,32 @@
             if (event.data.targetIndicator && selectInd && selectInd.value !== event.data.targetIndicator) {
               selectInd.value = event.data.targetIndicator;
             }
+            if (event.data.thresholdPct !== undefined && selectThresh && selectThresh.value !== String(event.data.thresholdPct)) {
+              selectThresh.value = String(event.data.thresholdPct);
+            }
+            if (event.data.audioAlertEnabled !== undefined && chkAudio) {
+              chkAudio.checked = Boolean(event.data.audioAlertEnabled);
+            }
           }
         };
       }
 
-      // Initial check & interval polling from window.opener
+      // Initial snapshot from window.opener; only poll on interval if BroadcastChannel is unavailable
       function pollOpener() {
         if (window.opener && window.opener.confluenceRadar) {
-          const report = window.opener.confluenceRadar.scanAllCharts();
+          const r = window.opener.confluenceRadar;
+          if (selectInd && r.targetIndicator) selectInd.value = r.targetIndicator;
+          if (selectThresh && r.thresholdPct !== undefined) selectThresh.value = String(r.thresholdPct);
+          if (chkAudio && r.audioAlertEnabled !== undefined) chkAudio.checked = Boolean(r.audioAlertEnabled);
+          const report = r.scanAllCharts();
           if (report) updateUI(report);
         }
       }
 
       pollOpener();
-      setInterval(pollOpener, 1500);
+      if (!channel) {
+        setInterval(pollOpener, 2000);
+      }
     })();
   </script>
 </body>
