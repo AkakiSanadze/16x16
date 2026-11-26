@@ -1,28 +1,36 @@
 /**
  * In-Browser Pine Script Interpreter & Compiler.
- * Translates Pine Script (v4/v5) syntax into lightning-fast JavaScript series calculations.
- * Executes on TradingView Lightweight Charts with zero latency.
+ * Translates Pine Script (v4/v5/v6) syntax into vectorized JavaScript series calculations
+ * and executes inside an isolated Web Worker sandbox with timeout protection.
  */
 
 /**
- * Built-in Pine Runtime functions for array/series calculations
+ * Built-in Pine Runtime functions for array/series calculations.
+ * Kept 100% self-contained so it can be serialized directly into the sandbox Worker.
  */
 const PineRuntime = {
   sma(series, period) {
     const result = new Array(series.length).fill(NaN);
-    if (!series || series.length < period) return result;
+    if (!series || series.length < period || period <= 0) return result;
     let firstValid = -1;
     for (let i = 0; i < series.length; i++) {
-      if (!isNaN(series[i])) { firstValid = i; break; }
+      if (Number.isFinite(series[i])) { firstValid = i; break; }
     }
     if (firstValid === -1 || series.length - firstValid < period) return result;
 
+    const clean = new Array(series.length).fill(NaN);
+    let last = series[firstValid];
+    for (let i = firstValid; i < series.length; i++) {
+      if (Number.isFinite(series[i])) last = series[i];
+      clean[i] = last;
+    }
+
     let sum = 0;
-    for (let i = firstValid; i < firstValid + period; i++) sum += series[i];
+    for (let i = firstValid; i < firstValid + period; i++) sum += clean[i];
     result[firstValid + period - 1] = sum / period;
 
     for (let i = firstValid + period; i < series.length; i++) {
-      sum += series[i] - series[i - period];
+      sum += clean[i] - clean[i - period];
       result[i] = sum / period;
     }
     return result;
@@ -30,21 +38,26 @@ const PineRuntime = {
 
   ema(series, period) {
     const result = new Array(series.length).fill(NaN);
-    if (!series || series.length < period) return result;
+    if (!series || series.length < period || period <= 0) return result;
     let firstValid = -1;
     for (let i = 0; i < series.length; i++) {
-      if (!isNaN(series[i])) { firstValid = i; break; }
+      if (Number.isFinite(series[i])) { firstValid = i; break; }
     }
     if (firstValid === -1 || series.length - firstValid < period) return result;
 
     const k = 2 / (period + 1);
+    let last = series[firstValid];
     let sum = 0;
-    for (let i = firstValid; i < firstValid + period; i++) sum += series[i];
+    for (let i = firstValid; i < firstValid + period; i++) {
+      if (Number.isFinite(series[i])) last = series[i];
+      sum += last;
+    }
     let ema = sum / period;
     result[firstValid + period - 1] = ema;
 
     for (let i = firstValid + period; i < series.length; i++) {
-      ema = series[i] * k + ema * (1 - k);
+      if (Number.isFinite(series[i])) last = series[i];
+      ema = last * k + ema * (1 - k);
       result[i] = ema;
     }
     return result;
@@ -52,10 +65,8 @@ const PineRuntime = {
 
   rsi(series, period = 14) {
     const result = new Array(series.length).fill(NaN);
-    if (!series || series.length < period + 1) return result;
+    if (!series || series.length < period + 1 || period <= 0) return result;
 
-    // Skip the warm-up NaNs that sma()/ema() leave at the start: seeding the loop
-    // at index 1 made `rsi(sma(close, 20), 14)` entirely blank.
     let firstValid = -1;
     for (let i = 0; i < series.length; i++) {
       if (Number.isFinite(series[i])) {
@@ -76,8 +87,10 @@ const PineRuntime = {
     let avgLoss = 0;
     for (let i = firstValid + 1; i <= firstValid + period; i++) {
       const chg = series[i] - series[i - 1];
-      if (chg > 0) avgGain += chg;
-      else avgLoss += Math.abs(chg);
+      if (Number.isFinite(chg)) {
+        if (chg > 0) avgGain += chg;
+        else avgLoss += Math.abs(chg);
+      }
     }
     avgGain /= period;
     avgLoss /= period;
@@ -98,16 +111,18 @@ const PineRuntime = {
 
   atr(candles, period = 14) {
     const result = new Array(candles.length).fill(NaN);
-    if (!candles || candles.length < period + 1) return result;
+    if (!candles || candles.length < period + 1 || period <= 0) return result;
 
     const tr = [];
+    let lastTr = 0;
     for (let i = 1; i < candles.length; i++) {
       const val = Math.max(
         candles[i].high - candles[i].low,
         Math.abs(candles[i].high - candles[i - 1].close),
         Math.abs(candles[i].low - candles[i - 1].close)
       );
-      tr.push(val);
+      if (Number.isFinite(val)) lastTr = val;
+      tr.push(lastTr);
     }
 
     let sum = 0;
@@ -124,37 +139,54 @@ const PineRuntime = {
 
   highest(series, period) {
     const result = new Array(series.length).fill(NaN);
+    if (!series || period <= 0) return result;
     for (let i = period - 1; i < series.length; i++) {
       let maxVal = -Infinity;
+      let found = false;
       for (let j = 0; j < period; j++) {
-        if (series[i - j] > maxVal) maxVal = series[i - j];
+        const v = series[i - j];
+        if (Number.isFinite(v)) {
+          if (!found || v > maxVal) maxVal = v;
+          found = true;
+        }
       }
-      result[i] = maxVal;
+      result[i] = found ? maxVal : NaN;
     }
     return result;
   },
 
   lowest(series, period) {
     const result = new Array(series.length).fill(NaN);
+    if (!series || period <= 0) return result;
     for (let i = period - 1; i < series.length; i++) {
       let minVal = Infinity;
+      let found = false;
       for (let j = 0; j < period; j++) {
-        if (series[i - j] < minVal) minVal = series[i - j];
+        const v = series[i - j];
+        if (Number.isFinite(v)) {
+          if (!found || v < minVal) minVal = v;
+          found = true;
+        }
       }
-      result[i] = minVal;
+      result[i] = found ? minVal : NaN;
     }
     return result;
   },
 
   crossover(s1, s2) {
-    const result = new Array(s1.length).fill(false);
-    for (let i = 1; i < s1.length; i++) {
-      const s1Prev = s1[i - 1];
-      const s1Curr = s1[i];
+    const len = Array.isArray(s1) ? s1.length : (Array.isArray(s2) ? s2.length : 0);
+    const result = new Array(len).fill(false);
+    for (let i = 1; i < len; i++) {
+      const s1Prev = typeof s1 === 'number' ? s1 : s1[i - 1];
+      const s1Curr = typeof s1 === 'number' ? s1 : s1[i];
       const s2Prev = typeof s2 === 'number' ? s2 : s2[i - 1];
       const s2Curr = typeof s2 === 'number' ? s2 : s2[i];
 
-      if (s1Prev <= s2Prev && s1Curr > s2Curr) {
+      if (
+        Number.isFinite(s1Prev) && Number.isFinite(s1Curr) &&
+        Number.isFinite(s2Prev) && Number.isFinite(s2Curr) &&
+        s1Prev <= s2Prev && s1Curr > s2Curr
+      ) {
         result[i] = true;
       }
     }
@@ -162,34 +194,46 @@ const PineRuntime = {
   },
 
   crossunder(s1, s2) {
-    const result = new Array(s1.length).fill(false);
-    for (let i = 1; i < s1.length; i++) {
-      const s1Prev = s1[i - 1];
-      const s1Curr = s1[i];
+    const len = Array.isArray(s1) ? s1.length : (Array.isArray(s2) ? s2.length : 0);
+    const result = new Array(len).fill(false);
+    for (let i = 1; i < len; i++) {
+      const s1Prev = typeof s1 === 'number' ? s1 : s1[i - 1];
+      const s1Curr = typeof s1 === 'number' ? s1 : s1[i];
       const s2Prev = typeof s2 === 'number' ? s2 : s2[i - 1];
       const s2Curr = typeof s2 === 'number' ? s2 : s2[i];
 
-      if (s1Prev >= s2Prev && s1Curr < s2Curr) {
+      if (
+        Number.isFinite(s1Prev) && Number.isFinite(s1Curr) &&
+        Number.isFinite(s2Prev) && Number.isFinite(s2Curr) &&
+        s1Prev >= s2Prev && s1Curr < s2Curr
+      ) {
         result[i] = true;
       }
     }
     return result;
   },
 
-  change(series) {
+  change(series, length = 1) {
+    if (!Array.isArray(series)) return NaN;
+    const len = Math.max(1, parseInt(length, 10) || 1);
     const result = new Array(series.length).fill(NaN);
-    for (let i = 1; i < series.length; i++) {
-      result[i] = series[i] - series[i - 1];
+    for (let i = len; i < series.length; i++) {
+      result[i] = series[i] - series[i - len];
     }
     return result;
   },
 
   cci(series, period = 20) {
     const result = new Array(series.length).fill(NaN);
-    if (!series || series.length < period) return result;
+    if (!series || series.length < period || period <= 0) return result;
     for (let i = period - 1; i < series.length; i++) {
       let sum = 0;
-      for (let j = 0; j < period; j++) sum += series[i - j];
+      let valid = true;
+      for (let j = 0; j < period; j++) {
+        if (!Number.isFinite(series[i - j])) { valid = false; break; }
+        sum += series[i - j];
+      }
+      if (!valid) continue;
       const mean = sum / period;
       let devSum = 0;
       for (let j = 0; j < period; j++) devSum += Math.abs(series[i - j] - mean);
@@ -257,27 +301,82 @@ const PineRuntime = {
     return [macdLine, signalLine, hist];
   },
 
-  dmi(candles, len = 14, smooth = 1) {
-    const list = IndicatorsEngine.calculateDMI(candles, len);
-    const diplus = new Array(candles.length).fill(NaN);
-    const diminus = new Array(candles.length).fill(NaN);
-    const adx = new Array(candles.length).fill(NaN);
-    // findIndex inside the loop was O(n^2): 12.5M comparisons for 5000 bars.
-    const indexByTime = new Map();
-    for (let i = 0; i < candles.length; i++) indexByTime.set(candles[i].time, i);
-    list.forEach((item) => {
-      const idx = indexByTime.has(item.time) ? indexByTime.get(item.time) : -1;
-      if (idx !== -1) {
-        diplus[idx] = item.plusDI;
-        diminus[idx] = item.minusDI;
-        adx[idx] = item.dmiNorm;
+  dmi(candles, len = 14, smooth = 14) {
+    const n = candles ? candles.length : 0;
+    const diplus = new Array(n).fill(NaN);
+    const diminus = new Array(n).fill(NaN);
+    const adxArr = new Array(n).fill(NaN);
+    if (n < len + 1 || len <= 0) return [diplus, diminus, adxArr];
+
+    const tr = new Array(n).fill(0);
+    const plusDM = new Array(n).fill(0);
+    const minusDM = new Array(n).fill(0);
+    for (let i = 1; i < n; i++) {
+      const c = candles[i], p = candles[i - 1];
+      const hl = c.high - c.low;
+      const hc = Math.abs(c.high - p.close);
+      const lc = Math.abs(c.low - p.close);
+      const tVal = Math.max(hl, hc, lc);
+      tr[i] = Number.isFinite(tVal) ? tVal : 0;
+
+      const up = c.high - p.high;
+      const down = p.low - c.low;
+      plusDM[i] = (Number.isFinite(up) && Number.isFinite(down) && up > down && up > 0) ? up : 0;
+      minusDM[i] = (Number.isFinite(up) && Number.isFinite(down) && down > up && down > 0) ? down : 0;
+    }
+
+    let sTR = 0, sPlus = 0, sMinus = 0;
+    for (let i = 1; i <= len; i++) {
+      sTR += tr[i];
+      sPlus += plusDM[i];
+      sMinus += minusDM[i];
+    }
+
+    const smoothLen = Math.max(1, smooth || len);
+    let dxSum = 0;
+    let dxCount = 0;
+    let adx = 0;
+
+    const record = (idx) => {
+      const pDI = sTR === 0 ? 0 : (sPlus / sTR) * 100;
+      const mDI = sTR === 0 ? 0 : (sMinus / sTR) * 100;
+      const diSum = pDI + mDI;
+      const dx = diSum === 0 ? 0 : (Math.abs(pDI - mDI) / diSum) * 100;
+      dxCount++;
+      if (dxCount <= smoothLen) {
+        dxSum += dx;
+        adx = dxSum / dxCount;
+      } else {
+        adx = (adx * (smoothLen - 1) + dx) / smoothLen;
       }
-    });
-    return [diplus, diminus, adx];
+      diplus[idx] = pDI;
+      diminus[idx] = mDI;
+      adxArr[idx] = adx;
+    };
+
+    record(len);
+    for (let i = len + 1; i < n; i++) {
+      sTR = sTR - sTR / len + tr[i];
+      sPlus = sPlus - sPlus / len + plusDM[i];
+      sMinus = sMinus - sMinus / len + minusDM[i];
+      record(i);
+    }
+
+    return [diplus, diminus, adxArr];
   },
 
   accdist(candles) {
-    return IndicatorsEngine.calculateAccDist(candles).map((x) => x.value);
+    if (!candles || candles.length === 0) return [];
+    let ad = 0;
+    const out = new Array(candles.length);
+    for (let i = 0; i < candles.length; i++) {
+      const c = candles[i];
+      const range = c.high - c.low;
+      const mfm = range === 0 ? 0 : ((c.close - c.low) - (c.high - c.close)) / range;
+      ad += mfm * (Number.isFinite(c.volume) ? c.volume : 1);
+      out[i] = ad;
+    }
+    return out;
   },
 
   cross(s1, s2) {
@@ -290,6 +389,10 @@ const PineRuntime = {
     const isArrA = Array.isArray(a);
     const isArrB = Array.isArray(b);
     if (!isArrA && !isArrB) {
+      if (op === '==') return a === b;
+      if (op === '!=') return a !== b;
+      if (op === '&&') return Boolean(a && b);
+      if (op === '||') return Boolean(a || b);
       const na = typeof a === 'boolean' ? (a ? 1 : 0) : a;
       const nb = typeof b === 'boolean' ? (b ? 1 : 0) : b;
       switch (op) {
@@ -302,10 +405,6 @@ const PineRuntime = {
         case '<': return na < nb;
         case '>=': return na >= nb;
         case '<=': return na <= nb;
-        case '==': return na == nb;
-        case '!=': return na != nb;
-        case '&&': return Boolean(a && b);
-        case '||': return Boolean(a || b);
         default: return NaN;
       }
     }
@@ -315,7 +414,15 @@ const PineRuntime = {
       const rawA = isArrA ? a[i] : a;
       const rawB = isArrB ? b[i] : b;
       if (rawA === undefined || rawB === undefined) {
-        res[i] = NaN;
+        res[i] = op === '==' ? rawA === rawB : (op === '!=' ? rawA !== rawB : NaN);
+        continue;
+      }
+      if (op === '==') {
+        res[i] = rawA === rawB;
+        continue;
+      }
+      if (op === '!=') {
+        res[i] = rawA !== rawB;
         continue;
       }
       if (op === '&&' || op === '||') {
@@ -324,7 +431,7 @@ const PineRuntime = {
       }
       const na = typeof rawA === 'boolean' ? (rawA ? 1 : 0) : rawA;
       const nb = typeof rawB === 'boolean' ? (rawB ? 1 : 0) : rawB;
-      if (isNaN(na) || isNaN(nb)) {
+      if ((typeof na === 'number' && Number.isNaN(na)) || (typeof nb === 'number' && Number.isNaN(nb))) {
         res[i] = NaN;
         continue;
       }
@@ -338,8 +445,6 @@ const PineRuntime = {
         case '<': res[i] = na < nb; break;
         case '>=': res[i] = na >= nb; break;
         case '<=': res[i] = na <= nb; break;
-        case '==': res[i] = na == nb; break;
-        case '!=': res[i] = na != nb; break;
         default: res[i] = NaN;
       }
     }
@@ -401,46 +506,117 @@ const PineRuntime = {
 
 class PineEngine {
   constructor() {
-    this.customIndicators = new Map();
+    this._worker = null;
+    this._workerUrl = null;
+    this._reqCounter = 0;
+    this._pending = new Map();
+  }
+
+  /** Strip // line comments only when outside string literals. */
+  _stripCommentOutsideStrings(line) {
+    let quote = null;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (quote) {
+        if (ch === '\\') { i++; continue; }
+        if (ch === quote) quote = null;
+      } else {
+        if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === '/' && line[i + 1] === '/') {
+          return line.slice(0, i).trim();
+        }
+      }
+    }
+    return line.trim();
+  }
+
+  /** Replace string literals with __STR_N__ placeholders so regexes never touch string contents. */
+  _maskStrings(str) {
+    const strings = [];
+    let masked = '';
+    let i = 0;
+    while (i < str.length) {
+      const ch = str[i];
+      if (ch === '"' || ch === "'") {
+        const q = ch;
+        let lit = ch;
+        i++;
+        while (i < str.length) {
+          const c = str[i];
+          lit += c;
+          i++;
+          if (c === '\\' && i < str.length) {
+            lit += str[i++];
+            continue;
+          }
+          if (c === q) break;
+        }
+        const token = `__STR_${strings.length}__`;
+        strings.push(lit);
+        masked += token;
+      } else {
+        masked += ch;
+        i++;
+      }
+    }
+    return { masked, strings };
+  }
+
+  _unmaskStrings(str, strings) {
+    if (!strings || strings.length === 0) return str;
+    return str.replace(/__STR_(\d+)__/g, (m, idx) => {
+      const i = parseInt(idx, 10);
+      return i >= 0 && i < strings.length ? strings[i] : m;
+    });
   }
 
   /**
-   * Parse and compile Pine Script into an executable indicator object
+   * Parse and compile Pine Script into an executable sandboxed descriptor
    */
   compile(pineCode) {
-    const lines = pineCode.split('\n');
+    const lines = String(pineCode || '').split('\n');
     let title = 'Custom Pine Indicator';
     let overlay = true;
 
     // 1. Parse header indicator(...)
-    for (const line of lines) {
-      const trimmed = line.trim();
+    for (const rawLine of lines) {
+      const trimmed = this._stripCommentOutsideStrings(rawLine);
       if (trimmed.startsWith('indicator(') || trimmed.startsWith('study(')) {
         const titleMatch = trimmed.match(/(?:title\s*=\s*)?["']([^"']+)["']/);
         if (titleMatch) title = titleMatch[1];
-        if (trimmed.includes('overlay=false') || trimmed.includes('overlay = false')) {
+        if (/overlay\s*=\s*false\b/.test(trimmed)) {
           overlay = false;
-        } else if (trimmed.includes('overlay=true') || trimmed.includes('overlay = true')) {
+        } else if (/overlay\s*=\s*true\b/.test(trimmed)) {
           overlay = true;
         }
       }
     }
 
-    // 2. Pre-process: join statements that span multiple lines (unbalanced parentheses or ending with comma)
+    // 2. Pre-process: strip comments outside quotes & join multi-line statements (quote-aware)
     const joinedLines = [];
     let buffer = '';
     for (const rawLine of lines) {
-      const trimmed = rawLine.trim();
-      if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('//@')) continue;
-      if (buffer) {
-        buffer += ' ' + trimmed;
-      } else {
-        buffer = trimmed;
-      }
+      const trimmed = this._stripCommentOutsideStrings(rawLine);
+      if (!trimmed) continue;
+      buffer = buffer ? `${buffer} ${trimmed}` : trimmed;
+
       let openCount = 0;
-      for (const ch of buffer) {
-        if (ch === '(' || ch === '[') openCount++;
-        else if (ch === ')' || ch === ']') openCount--;
+      let quote = null;
+      for (let i = 0; i < buffer.length; i++) {
+        const ch = buffer[i];
+        if (quote) {
+          if (ch === '\\') { i++; continue; }
+          if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === '(' || ch === '[') {
+          openCount++;
+        } else if (ch === ')' || ch === ']') {
+          openCount--;
+        }
       }
       if (openCount <= 0 && !buffer.endsWith(',')) {
         joinedLines.push(buffer);
@@ -449,14 +625,142 @@ class PineEngine {
     }
     if (buffer) joinedLines.push(buffer);
 
+    const declaredVars = new Set([
+      'open', 'high', 'low', 'close', 'volume', 'time',
+      'hl2', 'hlc3', 'ohlc4', 'bar_index',
+      'plotsList', 'shapesList', 'hlinesList', 'math', 'array',
+      'color', 'shape', 'location', 'size', 'plot', 'plotshape', 'hline',
+      'na', 'nz', 'input', 'input_int', 'input_float', 'input_source',
+      'input_color', 'input_bool', 'input_string', 'accdist',
+      'alertcondition', 'bgcolor'
+    ]);
+
+    const bodyLines = [];
+    for (const rawStmt of joinedLines) {
+      if (rawStmt.startsWith('indicator(') || rawStmt.startsWith('study(')) continue;
+
+      const { masked, strings } = this._maskStrings(rawStmt);
+      let l = masked;
+
+      // Replace logical operators (strings are masked)
+      l = l.replace(/\b(and|or|not)\b/g, (match, op) => {
+        if (op === 'and') return '&&';
+        if (op === 'or') return '||';
+        if (op === 'not') return '!';
+        return match;
+      });
+
+      // Replace Pine input calls & strip keyword-only input metadata (group=..., minval=..., etc.)
+      l = l.replace(/\binput\.(int|float|source|color|bool|string)\s*\(/g, 'input_$1(');
+      l = l.replace(/\b(input(?:_(?:int|float|source|color|bool|string))?)\s*\(([^()]*)\)/g, (m, fnName, argsStr) => {
+        const parts = this._splitArgs(argsStr);
+        if (parts.length === 0) return m;
+        let defArg = parts[0];
+        const defKw = parts.find((p) => /^defval\s*=(?!=)/.test(p));
+        if (defKw) defArg = defKw.replace(/^defval\s*=\s*/, '').trim();
+        else if (/^[a-zA-Z_][a-zA-Z0-9_]*\s*=(?!=)/.test(defArg)) {
+          defArg = defArg.replace(/^[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*/, '').trim();
+        }
+        return `${fnName}(${defArg})`;
+      });
+
+      // Handle atr, mfi, dmi with candles parameter
+      l = l.replace(/\bta\.atr\s*\(/g, 'PineRuntime.atr(candles, ')
+           .replace(/(?<!\.)\batr\s*\(/g, 'PineRuntime.atr(candles, ')
+           .replace(/\bta\.mfi\s*\(/g, 'PineRuntime.mfi(candles, ')
+           .replace(/\bta\.dmi\s*\(/g, 'PineRuntime.dmi(candles, ')
+           .replace(/(?<!\.)\bdmi\s*\(/g, 'PineRuntime.dmi(candles, ')
+           .replace(/\bta\.accdist\b/g, 'accdist');
+
+      // Replace styles
+      l = l.replace(/\bhline\.style_([a-zA-Z0-9_]+)\b/g, '"$1"')
+           .replace(/\bplot\.style_([a-zA-Z0-9_]+)\b/g, '"$1"');
+
+      // Replace ta. methods & v4 functions without ta. prefix
+      l = l.replace(/\bta\.([a-zA-Z0-9_]+)\s*\(/g, 'PineRuntime.$1(');
+      l = l.replace(/(?<!\.)\b(sma|ema|rsi|macd|crossover|crossunder|cross|highest|lowest|change|cci|stoch)\s*\(/g, 'PineRuntime.$1(')
+           .replace(/(?<!\.)\bmfi\s*\(/g, 'PineRuntime.mfi(candles, ');
+
+      // Transform plot, plotshape, hline keyword args & inline expressions
+      l = l.replace(/^(plot|plotshape|hline)\s*\(([\s\S]*)\)$/, (match, fnName, argsStr) => {
+        const parts = this._splitArgs(argsStr);
+        if (!parts.length) return match;
+        const firstArg = this._transformMaskedExpression(parts[0]);
+        if (parts.length === 1) return `${fnName}(${firstArg})`;
+
+        const opts = [];
+        parts.slice(1).forEach((r) => {
+          const kwMatch = r.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*=(?!=)\s*([\s\S]+)$/);
+          if (kwMatch) {
+            const k = kwMatch[1];
+            const v = this._transformMaskedExpression(kwMatch[2]);
+            opts.push(`${k}: ${v}`);
+          } else if (/^__STR_\d+__$/.test(r)) {
+            opts.push(`title: ${r}`);
+          } else if (r.includes('shape.')) {
+            opts.push(`style: ${r}`);
+          } else if (r.includes('location.')) {
+            opts.push(`location: ${r}`);
+          } else if (r.includes('color.') || r.toLowerCase().includes('color')) {
+            opts.push(`color: ${this._transformMaskedExpression(r)}`);
+          } else {
+            opts.push(`title: ${this._transformMaskedExpression(r)}`);
+          }
+        });
+        return `${fnName}(${firstArg}, { ${opts.join(', ')} })`;
+      });
+
+      // Handle reassignments `:=` to `=`
+      const isReassignment = l.includes(':=');
+      l = l.replace(/:=/g, '=');
+
+      // Handle destructuring assignments: `[a, b, c] = expr`
+      const destructMatch = l.match(/^(?:(?:var|let|const)\s+)?\[([^\]]+)\]\s*=(?!=)\s*([\s\S]+)$/);
+      if (destructMatch) {
+        const vars = destructMatch[1].split(',').map((v) => v.trim()).filter((v) => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(v));
+        const allDeclared = vars.length > 0 && vars.every((v) => declaredVars.has(v));
+        vars.forEach((v) => declaredVars.add(v));
+        const rhs = destructMatch[2].trim();
+        const txRhs = (!rhs.startsWith('input') && !/^__STR_\d+__$/.test(rhs))
+          ? this._transformMaskedExpression(rhs)
+          : rhs;
+        const prefix = (!allDeclared && !isReassignment && !/^(?:var|let|const)\s+/.test(l)) ? 'let ' : '';
+        l = `${prefix}[${destructMatch[1]}] = ${txRhs}`;
+      } else {
+        // Single identifier assignment: `varName = expr`
+        const assignMatch = l.match(/^((?:(?:var|let|const)\s+)?)([a-zA-Z_][a-zA-Z0-9_]*)\s*=(?!=)\s*([\s\S]+)$/);
+        if (assignMatch) {
+          let declKw = assignMatch[1];
+          const varName = assignMatch[2];
+          const rhs = assignMatch[3].trim();
+          if (!declKw && !declaredVars.has(varName) && !isReassignment) {
+            declKw = 'let ';
+            declaredVars.add(varName);
+          } else if (declKw) {
+            declaredVars.add(varName);
+          }
+          const txRhs = (!rhs.startsWith('input') && !/^__STR_\d+__$/.test(rhs))
+            ? this._transformMaskedExpression(rhs)
+            : rhs;
+          l = `${declKw}${varName} = ${txRhs}`;
+        }
+      }
+
+      bodyLines.push(this._unmaskStrings(l, strings));
+    }
+
+    const bodyCode = bodyLines.join('\n');
+    const usesAccdist = /\baccdist\b/.test(bodyCode);
+
     // 3. Build JavaScript code from Pine Script
-    let jsCode = `
+    const jsCode = `
       const n = candles.length;
       const open = candles.map(c => c.open);
       const high = candles.map(c => c.high);
       const low = candles.map(c => c.low);
       const close = candles.map(c => c.close);
       const volume = candles.map(c => c.volume);
+      const time = candles.map(c => c.time);
       const hl2 = candles.map(c => (c.high + c.low) / 2);
       const hlc3 = candles.map(c => (c.high + c.low + c.close) / 3);
       const ohlc4 = candles.map(c => (c.open + c.high + c.low + c.close) / 4);
@@ -505,15 +809,7 @@ class PineEngine {
         hlinesList.push({ price, title, color });
       }
 
-      function input(defVal, title = "") {
-        return defVal;
-      }
-      input.int = (d) => d;
-      input.float = (d) => d;
-      input.source = (d) => d;
-      input.color = (d) => d;
-      input.bool = (d) => d;
-      input.string = (d) => d;
+      function input(defVal) { return defVal; }
       const input_int = (d) => d;
       const input_float = (d) => d;
       const input_source = (d) => d;
@@ -521,11 +817,23 @@ class PineEngine {
       const input_bool = (d) => d;
       const input_string = (d) => d;
       const na = NaN;
-      const nz = (x, y = 0) => (x === undefined || x === null || isNaN(x) ? y : x);
+      const nz = (x, y = 0) => {
+        if (Array.isArray(x)) {
+          const out = new Array(x.length);
+          const isArrY = Array.isArray(y);
+          for (let i = 0; i < x.length; i++) {
+            const v = x[i];
+            const bad = v === undefined || v === null || (typeof v === 'number' && Number.isNaN(v));
+            out[i] = bad ? (isArrY ? y[i] : y) : v;
+          }
+          return out;
+        }
+        return (x === undefined || x === null || (typeof x === 'number' && Number.isNaN(x))) ? y : x;
+      };
       const alertcondition = () => {};
       const bgcolor = () => {};
       const bar_index = candles.map((_, i) => i);
-      const accdist = IndicatorsEngine.calculateAccDist(candles).map(x => x.value);
+      ${usesAccdist ? 'const accdist = PineRuntime.accdist(candles);' : ''}
       const color = {
         red: '#FF5252',
         green: '#4CAF50',
@@ -536,7 +844,7 @@ class PineEngine {
         black: '#000000',
         yellow: '#FFEB3B',
         gray: '#787B86',
-        new: (c, t) => c
+        new: (c) => c
       };
       const shape = {
         triangleup: 'triangleup',
@@ -581,156 +889,16 @@ class PineEngine {
         }
       };
       const array = {
-        new_float: (size = 0, initial_value = 0) => new Array(size).fill(initial_value),
-        new_int: (size = 0, initial_value = 0) => new Array(size).fill(initial_value),
-        new_bool: (size = 0, initial_value = false) => new Array(size).fill(initial_value),
+        new_float: (sz = 0, initial_value = 0) => new Array(sz).fill(initial_value),
+        new_int: (sz = 0, initial_value = 0) => new Array(sz).fill(initial_value),
+        new_bool: (sz = 0, initial_value = false) => new Array(sz).fill(initial_value),
         set: (arr, index, value) => { if (arr) arr[index] = value; },
         get: (arr, index) => (arr ? arr[index] : 0),
         push: (arr, value) => { if (arr) arr.push(value); },
         size: (arr) => (arr ? arr.length : 0),
         clear: (arr) => { if (arr) arr.length = 0; }
       };
-    \n`;
-
-    const declaredVars = new Set([
-      'open', 'high', 'low', 'close', 'volume', 'time',
-      'hl2', 'hlc3', 'ohlc4', 'bar_index',
-      'plotsList', 'shapesList', 'hlinesList', 'math', 'array',
-      'color', 'shape', 'location', 'plot'
-    ]);
-
-    const bodyLines = [];
-    for (let l of joinedLines) {
-      if (l.startsWith('indicator(') || l.startsWith('study(')) continue;
-
-      // Transform plot, plotshape, hline keyword args into option objects
-      l = l.replace(/\b(plot|plotshape|hline)\s*\((.+)\)$/, (match, fnName, argsStr) => {
-        const parts = [];
-        let cur = '', inQuote = false, qChar = '';
-        let parenDepth = 0;
-        for (let i = 0; i < argsStr.length; i++) {
-          const ch = argsStr[i];
-          if ((ch === '"' || ch === "'") && argsStr[i - 1] !== '\\') {
-            if (!inQuote) { inQuote = true; qChar = ch; }
-            else if (qChar === ch) { inQuote = false; }
-          }
-          if (!inQuote) {
-            if (ch === '(' || ch === '[') parenDepth++;
-            else if (ch === ')' || ch === ']') parenDepth--;
-          }
-          if (ch === ',' && !inQuote && parenDepth === 0) {
-            parts.push(cur.trim());
-            cur = '';
-          } else {
-            cur += ch;
-          }
-        }
-        if (cur.trim()) parts.push(cur.trim());
-
-        if (parts.length <= 1) return match;
-        const firstArg = parts[0];
-        const rest = parts.slice(1);
-        const opts = [];
-        rest.forEach((r) => {
-          const eqIdx = r.indexOf('=');
-          if (eqIdx !== -1) {
-            const k = r.slice(0, eqIdx).trim();
-            const v = r.slice(eqIdx + 1).trim();
-            opts.push(`${k}: ${v}`);
-          } else {
-            if (r.startsWith('"') || r.startsWith("'")) opts.push(`title: ${r}`);
-            else if (r.includes('shape.')) opts.push(`style: ${r}`);
-            else if (r.includes('location.')) opts.push(`location: ${r}`);
-            else if (r.includes('color.') || r.toLowerCase().includes('color')) opts.push(`color: ${r}`);
-            else opts.push(`title: ${r}`);
-          }
-        });
-        return `${fnName}(${firstArg}, { ${opts.join(', ')} })`;
-      });
-
-      // Replace logical operators outside quotes
-      l = l.replace(/"[^"]*"|'[^']*'|\b(and|or|not)\b/g, (match, op) => {
-        if (!op) return match;
-        if (op === 'and') return '&&';
-        if (op === 'or') return '||';
-        if (op === 'not') return '!';
-        return match;
-      });
-
-      // Replace Pine input calls
-      l = l.replace(/input\.int\s*\(/g, 'input_int(')
-           .replace(/input\.float\s*\(/g, 'input_float(')
-           .replace(/input\.source\s*\(/g, 'input_source(')
-           .replace(/input\.color\s*\(/g, 'input_color(')
-           .replace(/input\.bool\s*\(/g, 'input_bool(')
-           .replace(/input\.string\s*\(/g, 'input_string(');
-
-      // Handle atr with candles parameter
-      l = l.replace(/\bta\.atr\s*\(/g, 'PineRuntime.atr(candles, ')
-           .replace(/(?<!\.)\batr\s*\(/g, 'PineRuntime.atr(candles, ');
-
-      // MFI needs volume, so it takes the candle array (signature: mfi(candles, src, period))
-      l = l.replace(/\bta\.mfi\s*\(/g, 'PineRuntime.mfi(candles, ');
-
-      // Handle dmi with candles parameter
-      l = l.replace(/\bta\.dmi\s*\(/g, 'PineRuntime.dmi(candles, ')
-           .replace(/(?<!\.)\bdmi\s*\(/g, 'PineRuntime.dmi(candles, ');
-
-      // Handle accdist
-      l = l.replace(/\bta\.accdist\b/g, 'accdist');
-
-      // Replace styles
-      l = l.replace(/\bhline\.style_([a-zA-Z0-9_]+)\b/g, '"$1"')
-           .replace(/\bplot\.style_([a-zA-Z0-9_]+)\b/g, '"$1"');
-
-      // Replace ta. methods
-      l = l.replace(/\bta\.([a-zA-Z0-9_]+)\s*\(/g, 'PineRuntime.$1(');
-
-      // Support v4 without ta. prefix
-      l = l.replace(/(?<!\.)\b(sma|ema|rsi|macd|crossover|crossunder|highest|lowest|change|cci|stoch)\s*\(/g, 'PineRuntime.$1(')
-           .replace(/(?<!\.)\bmfi\s*\(/g, 'PineRuntime.mfi(candles, ');
-
-      // Vectorize expressions written inline inside plot()/plotshape(). Only assignment
-      // right-hand sides used to be transformed, so `plot(close - open)` reached the
-      // runtime as array arithmetic (NaN) and silently produced zero plot points.
-      // Handles both `plot(expr)` and `plot(expr, { ... })`.
-      l = l.replace(/^(plot|plotshape)\(([\s\S]*)\)$/, (m, fnName, inner) => {
-        const parts = this._splitArgs(inner);
-        if (!parts.length) return m;
-        parts[0] = this.transformPineExpression(parts[0]);
-        return `${fnName}(${parts.join(', ')})`;
-      });
-
-      // Handle reassignments `:=` to `=`
-      const isReassignment = l.includes(':=');
-      l = l.replace(/:\=/g, '=');
-
-      // If line is assignment like `varName = ...` or `[a, b] = ...`, declare with `let ` if not already declared
-      const assignIdentMatch = l.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*/);
-      if (assignIdentMatch) {
-        const varName = assignIdentMatch[1];
-        if (!declaredVars.has(varName) && !isReassignment && !l.startsWith('var ') && !l.startsWith('let ') && !l.startsWith('const ')) {
-          l = 'let ' + l;
-          declaredVars.add(varName);
-        }
-      } else if (/^\[[^\]]+\]\s*=\s*/.test(l) && !l.startsWith('var ') && !l.startsWith('let ') && !l.startsWith('const ')) {
-        l = 'let ' + l;
-      }
-
-      // Vectorize series arithmetic in assignment lines
-      const assignMatch = l.match(/^((?:let\s+|var\s+|const\s+)?[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*)(.+)$/);
-      if (assignMatch) {
-        const prefix = assignMatch[1];
-        const rhs = assignMatch[2].trim();
-        if (!rhs.startsWith('input') && !rhs.startsWith('"') && !rhs.startsWith("'")) {
-          l = prefix + this.transformPineExpression(rhs);
-        }
-      }
-
-      bodyLines.push(l);
-    }
-
-    jsCode += bodyLines.join('\n') + `
+${bodyCode}
       return {
         plots: plotsList,
         shapes: shapesList,
@@ -740,22 +908,14 @@ class PineEngine {
       };
     `;
 
-    // Security sandbox check: reject code attempting to reach browser globals
-    const dangerousGlobals = /\b(window|document|localStorage|sessionStorage|indexedDB|fetch|XMLHttpRequest|WebSocket|eval|Function|importScripts|globalThis)\b/;
-    if (dangerousGlobals.test(jsCode)) {
-      return {
-        success: false,
-        error: 'SecurityError: Script contains prohibited access to browser environment.'
-      };
-    }
-
     try {
-      const runner = new Function('candles', 'PineRuntime', jsCode);
+      // Syntax-validate transpiled code without executing it on the main thread
+      new Function('candles', 'PineRuntime', '"use strict";\n' + jsCode);
       return {
         success: true,
         title,
         overlay,
-        run: (candles) => runner(candles.map((c) => ({ ...c })), PineRuntime)
+        jsCode
       };
     } catch (err) {
       console.error('[PineEngine] Compilation error:', err);
@@ -799,10 +959,17 @@ class PineEngine {
 
   transformPineExpression(expr) {
     if (!expr) return expr;
+    const { masked, strings } = this._maskStrings(expr);
+    const transformed = this._transformMaskedExpression(masked);
+    return this._unmaskStrings(transformed, strings);
+  }
+
+  _transformMaskedExpression(expr) {
+    if (!expr) return expr;
     expr = expr.trim();
     if (expr.endsWith(';')) expr = expr.slice(0, -1).trim();
 
-    // 1. Bracket series offset: close[1] -> PineRuntime._ref(close, 1)
+    // 1. Bracket series offset: close[1] -> PineRuntime._ref(close, 1) (strings are masked)
     expr = expr.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\[\s*(\d+|[a-zA-Z_][a-zA-Z0-9_]*)\s*\]/g, 'PineRuntime._ref($1, $2)');
 
     // 2. Tokenize expression
@@ -813,14 +980,16 @@ class PineEngine {
       const ch = expr[i];
       if (/\s/.test(ch)) { i++; continue; }
 
-      // Strings
+      // Strings (if unmasked)
       if (ch === '"' || ch === "'") {
-        let q = ch, str = ch; i++;
+        const q = ch;
+        let str = ch;
+        i++;
         while (i < expr.length && expr[i] !== q) {
-          if (expr[i] === '\\') { str += expr[i++]; }
+          if (expr[i] === '\\' && i + 1 < expr.length) { str += expr[i++]; }
           str += expr[i++];
         }
-        str += expr[i++];
+        if (i < expr.length) str += expr[i++];
         tokens.push({ type: 'LITERAL', val: str });
         continue;
       }
@@ -858,9 +1027,21 @@ class PineEngine {
         if (i < expr.length && expr[i] === '(') {
           let depth = 1;
           let inner = '';
+          let quote = null;
           i++;
           while (i < expr.length && depth > 0) {
             const c = expr[i++];
+            if (quote) {
+              inner += c;
+              if (c === '\\' && i < expr.length) { inner += expr[i++]; continue; }
+              if (c === quote) quote = null;
+              continue;
+            }
+            if (c === '"' || c === "'") {
+              quote = c;
+              inner += c;
+              continue;
+            }
             if (c === '(') depth++;
             else if (c === ')') {
               depth--;
@@ -868,8 +1049,7 @@ class PineEngine {
             }
             inner += c;
           }
-          // Arguments may themselves be series expressions: sma(close - open, 3).
-          const args = this._splitArgs(inner).map((a) => this.transformPineExpression(a));
+          const args = this._splitArgs(inner).map((a) => this._transformMaskedExpression(a));
           const rebuilt = `${idStr}(${args.join(', ')})`;
           if (rebuilt !== `${idStr}(${inner})`) mutated = true;
           tokens.push({ type: 'LITERAL', val: rebuilt });
@@ -892,9 +1072,8 @@ class PineEngine {
       i++;
     }
 
-    const hasVectorOp = tokens.some((t) => t.type === 'OP' && ['+', '-', '*', '/', '%', '>', '<', '>=', '<=', '==', '!=', '&&', '||', '?'].includes(t.val));
+    const hasVectorOp = tokens.some((t) => t.type === 'OP' && ['+', '-', '*', '/', '%', '>', '<', '>=', '<=', '==', '!=', '&&', '||', '?', '!'].includes(t.val));
     if (!hasVectorOp) {
-      // No operator at this level, but an argument was rewritten (sma(close - open, 3)).
       return mutated ? tokens.map((t) => t.val).join(' ') : expr;
     }
 
@@ -903,7 +1082,7 @@ class PineEngine {
     const consume = () => tokens[pos++];
 
     const parseTernary = () => {
-      let left = parseOr();
+      const left = parseOr();
       if (peek() && peek().val === '?') {
         consume();
         const trueBranch = parseTernary();
@@ -985,6 +1164,10 @@ class PineEngine {
         consume();
         return `PineRuntime._op(0, '-', ${parseUnary()})`;
       }
+      if (peek() && peek().val === '+') {
+        consume();
+        return parseUnary();
+      }
       return parsePrimary();
     };
 
@@ -1008,15 +1191,118 @@ class PineEngine {
     }
   }
 
+  _buildWorkerSource() {
+    const runtimeMembers = Object.entries(PineRuntime)
+      .map(([k, fn]) => {
+        const src = fn.toString();
+        return src.startsWith('function') ? `${k}: ${src}` : src;
+      })
+      .join(',\n');
+
+    return `
+      const PineRuntime = {\n${runtimeMembers}\n};
+      self.onmessage = function(e) {
+        const { id, jsCode, candles } = e.data;
+        try {
+          const fn = new Function(
+            'candles', 'PineRuntime',
+            'fetch', 'XMLHttpRequest', 'WebSocket', 'importScripts', 'Worker', 'postMessage',
+            '"use strict";\\n' + jsCode
+          );
+          const result = fn(candles, PineRuntime, undefined, undefined, undefined, undefined, undefined, undefined);
+          self.postMessage({ id, ok: true, result });
+        } catch (err) {
+          self.postMessage({ id, ok: false, error: err && err.message ? err.message : String(err) });
+        }
+      };
+    `;
+  }
+
+  _ensureWorker() {
+    if (this._worker) return this._worker;
+    if (typeof Worker === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      throw new Error('Web Worker სენდბოქსი მიუწვდომელია ამ გარემოში');
+    }
+    if (!this._workerUrl) {
+      const blob = new Blob([this._buildWorkerSource()], { type: 'application/javascript' });
+      this._workerUrl = URL.createObjectURL(blob);
+    }
+    const worker = new Worker(this._workerUrl);
+    worker.onmessage = (e) => {
+      const { id, ok, result, error } = e.data || {};
+      const entry = this._pending.get(id);
+      if (!entry) return;
+      this._pending.delete(id);
+      clearTimeout(entry.timer);
+      if (ok) entry.resolve(result);
+      else entry.reject(new Error(error || 'Pine Script runtime error'));
+    };
+    worker.onerror = (err) => {
+      const msg = (err && err.message) ? err.message : 'Worker error';
+      this._rejectAllPending(new Error(msg));
+      this._resetWorker();
+    };
+    this._worker = worker;
+    return worker;
+  }
+
+  _resetWorker() {
+    if (this._worker) {
+      try { this._worker.terminate(); } catch {}
+      this._worker = null;
+    }
+  }
+
+  _rejectAllPending(err) {
+    this._pending.forEach((entry) => {
+      clearTimeout(entry.timer);
+      entry.reject(err);
+    });
+    this._pending.clear();
+  }
+
+  _runInSandbox(jsCode, candles, timeoutMs = 3000) {
+    return new Promise((resolve, reject) => {
+      let worker;
+      try {
+        worker = this._ensureWorker();
+      } catch (err) {
+        reject(err);
+        return;
+      }
+
+      const id = ++this._reqCounter;
+      const timer = setTimeout(() => {
+        if (!this._pending.has(id)) return;
+        this._pending.delete(id);
+        this._resetWorker();
+        const timeoutErr = new Error(`Pine Script-ის შესრულება შეჩერდა (${timeoutMs}ms ლიმიტი - უსასრულო ციკლი?)`);
+        this._rejectAllPending(timeoutErr);
+        reject(timeoutErr);
+      }, timeoutMs);
+
+      this._pending.set(id, { resolve, reject, timer });
+      try {
+        worker.postMessage({ id, jsCode, candles });
+      } catch (err) {
+        this._pending.delete(id);
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
+  }
+
   /**
-   * Execute compiled Pine Script on candlestick series
+   * Execute compiled Pine Script in isolated Web Worker sandbox on candlestick series
    */
-  execute(compiledScript, candles) {
-    if (!compiledScript || !compiledScript.success) return null;
+  async execute(compiledScript, candles, timeoutMs = 3000) {
+    if (!compiledScript || !compiledScript.success || !compiledScript.jsCode) return null;
     try {
-      const result = compiledScript.run(candles);
+      const result = await this._runInSandbox(compiledScript.jsCode, candles, timeoutMs);
+      if (!result) return null;
+
       // Format plot series into [{time, value}]
-      const formattedPlots = result.plots.map((p) => {
+      const formattedPlots = (result.plots || []).map((p) => {
         const seriesData = [];
         if (Array.isArray(p.series)) {
           for (let i = 0; i < candles.length; i++) {
@@ -1024,6 +1310,10 @@ class PineEngine {
             if (val !== undefined && val !== null && !isNaN(val)) {
               seriesData.push({ time: candles[i].time, value: val });
             }
+          }
+        } else if (typeof p.series === 'number' && Number.isFinite(p.series)) {
+          for (let i = 0; i < candles.length; i++) {
+            seriesData.push({ time: candles[i].time, value: p.series });
           }
         }
         return {
@@ -1036,15 +1326,20 @@ class PineEngine {
 
       // Format shape markers
       const markers = [];
-      result.shapes.forEach((s) => {
+      (result.shapes || []).forEach((s) => {
         if (Array.isArray(s.condition)) {
+          let lwShape = 'arrowDown';
+          if (s.style === 'triangleup') lwShape = 'arrowUp';
+          else if (s.style === 'triangledown') lwShape = 'arrowDown';
+          else if (s.style === 'cross' || s.style === 'circle') lwShape = 'circle';
+
           for (let i = 0; i < candles.length; i++) {
             if (s.condition[i]) {
               markers.push({
                 time: candles[i].time,
                 position: s.location === 'belowbar' ? 'belowBar' : 'aboveBar',
                 color: s.color,
-                shape: s.style === 'triangleup' ? 'arrowUp' : 'arrowDown',
+                shape: lwShape,
                 text: s.title
               });
             }
@@ -1057,10 +1352,13 @@ class PineEngine {
         overlay: result.overlay,
         plots: formattedPlots,
         markers,
-        hlines: result.hlines
+        hlines: result.hlines || []
       };
     } catch (e) {
       console.error('[PineEngine] Runtime execution error:', e);
+      if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+        window.showToast('Pine Script შეცდომა', e.message || 'სკრიპტის შესრულება ვერ მოხერხდა', 'error');
+      }
       return null;
     }
   }

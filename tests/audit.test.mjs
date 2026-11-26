@@ -260,3 +260,132 @@ test('Suite C: IndicatorsEngine & VolumeProfileEngine math, NaN resilience, and 
     assert.equal(tpo[i].isNakedPOC, expectedNaked);
   }
 });
+
+test('Suite D: PineEngine transpiler, runtime, default templates, and Worker sandbox', async () => {
+  const ctx = createMockContext();
+  loadScript(ctx, 'js/storage.js');
+  loadScript(ctx, 'js/indicators.js');
+  loadScript(ctx, 'js/pine-engine.js');
+
+  const pe = ctx.pineEngine;
+  const PR = ctx.PineRuntime;
+  const IE = ctx.IndicatorsEngine;
+
+  const candles = Array.from({ length: 120 }, (_, i) => {
+    const p = 100 + Math.sin(i / 5) * 12 + i * 0.1;
+    return { time: 1700000000 + i * 3600, open: p - 0.5, high: p + 1.5, low: p - 1.5, close: p, volume: 500 + i };
+  });
+
+  // 1. All 5 default Pine templates compile & execute cleanly in strict sandbox
+  const templates = ctx.storageManager.getDefaultPineScripts();
+  assert.equal(templates.length, 5);
+  for (const tpl of templates) {
+    const compiled = pe.compile(tpl.code);
+    assert.equal(compiled.success, true, `${tpl.name}: ${compiled.error}`);
+    const fn = new Function('candles', 'PineRuntime', '"use strict";\n' + compiled.jsCode);
+    const raw = fn(candles, PR);
+    assert.ok(Array.isArray(raw.plots) && raw.plots.length > 0, `${tpl.name} plots`);
+  }
+
+  // 2. Transpiler edge cases: time, nz(series), not boolSeries, >= inside plot, // comments, string protection, destructuring, unary +
+  const edgeScript = `//@version=5
+indicator("Edge (Test)", overlay=false)
+tSeries = time
+s1 = nz(ta.sma(close, 5), 0)
+cond = close > open
+neg = not cond
+[m, s, h] = ta.macd(close - open, 12, 26, 9)
+m := m * 2
+posClose = +close
+labelText = "EMA[20] and My sma(20)"
+plot(50, title=labelText, color=close >= open ? color.green : color.red) // trailing comment
+plot(s1, title="SMA")
+plotshape(ta.crossover(50, ta.rsi(close, 14)), title="Cross", style=shape.cross)
+`;
+  const edgeCompiled = pe.compile(edgeScript);
+  assert.equal(edgeCompiled.success, true, edgeCompiled.error);
+  assert.equal(edgeCompiled.title, 'Edge (Test)');
+  assert.ok(!edgeCompiled.jsCode.includes('PineRuntime._ref(EMA, 20)'));
+  assert.ok(!edgeCompiled.jsCode.includes('My PineRuntime.sma(20)'));
+
+  const edgeFn = new Function('candles', 'PineRuntime', '"use strict";\n' + edgeCompiled.jsCode);
+  const edgeRes = edgeFn(candles, PR);
+  assert.equal(edgeRes.plots[0].series, 50);
+  assert.equal(edgeRes.plots[0].title, 'EMA[20] and My sma(20)');
+  assert.ok(Array.isArray(edgeRes.plots[1].series) && edgeRes.plots[1].series.length === candles.length);
+  assert.ok(edgeRes.plots[1].series.every((v) => Number.isFinite(v)));
+
+  // 3. PineRuntime.dmi ADX parity with IndicatorsEngine.calculateDMI
+  const [, , pineAdx] = PR.dmi(candles, 14, 14);
+  const ieDmi = IE.calculateDMI(candles, 14, 14);
+  assert.ok(Math.abs(pineAdx[pineAdx.length - 1] - ieDmi[ieDmi.length - 1].adx) < 1e-9);
+
+  // 4. PineRuntime.highest/lowest on all-NaN window return NaN
+  const nanWin = [NaN, NaN, NaN, NaN, NaN];
+  assert.ok(Number.isNaN(PR.highest(nanWin, 3)[4]));
+  assert.ok(Number.isNaN(PR.lowest(nanWin, 3)[4]));
+
+  // 5. Web Worker Sandbox execution + isolation + timeout via mocked Worker
+  let workerInstance = null;
+  class MockWorker {
+    constructor(url) {
+      this.url = url;
+      this.terminated = false;
+      workerInstance = this;
+      const src = MockWorker.blobs.get(url);
+      this.wCtx = {
+        self: null,
+        postMessage: (msg) => {
+          if (!this.terminated && this.onmessage) this.onmessage({ data: msg });
+        },
+        console, Math, Date, Array, Object, String, Number, Boolean, Map, Set, Error, parseInt, parseFloat, isNaN, isFinite
+      };
+      this.wCtx.self = this.wCtx;
+      vm.createContext(this.wCtx);
+      vm.runInContext(src, this.wCtx);
+    }
+    postMessage(data) {
+      if (this.terminated) return;
+      this.wCtx.self.onmessage({ data });
+    }
+    terminate() {
+      this.terminated = true;
+    }
+  }
+  MockWorker.blobs = new Map();
+  let blobSeq = 0;
+  const workerCtx = createMockContext({
+    Worker: MockWorker,
+    Blob: class { constructor(parts) { this.text = parts.join(''); } },
+    URL: {
+      createObjectURL: (blob) => {
+        const u = `blob:mock-${++blobSeq}`;
+        MockWorker.blobs.set(u, blob.text);
+        return u;
+      }
+    }
+  });
+  loadScript(workerCtx, 'js/pine-engine.js');
+  const wpe = workerCtx.pineEngine;
+
+  // Normal execution succeeds & formats scalar plot(50) and shape.cross
+  const cOk = wpe.compile('indicator("W", overlay=false)\nplot(50, "Const")\nplotshape(close > open, style=shape.cross)');
+  const execOk = await wpe.execute(cOk, candles);
+  assert.ok(execOk && execOk.plots[0].data.length === candles.length);
+  assert.equal(execOk.plots[0].data[0].value, 50);
+  assert.ok(execOk.markers.some((m) => m.shape === 'circle'));
+
+  // Sandbox blocks document / localStorage access
+  const cEvil = wpe.compile('indicator("Evil")\nx = document.cookie\nplot(close)');
+  const execEvil = await wpe.execute(cEvil, candles);
+  assert.equal(execEvil, null);
+
+  // Timeout terminates hung worker cleanly
+  const cSlow = wpe.compile('indicator("Hang")\nplot(close)');
+  // Override onmessage briefly to simulate hang without locking node event loop
+  wpe._ensureWorker();
+  workerInstance.postMessage = () => {};
+  const execTimeout = await wpe.execute(cSlow, candles, 50);
+  assert.equal(execTimeout, null);
+  assert.equal(workerInstance.terminated, true);
+});
