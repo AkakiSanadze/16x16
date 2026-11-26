@@ -36,10 +36,11 @@ class DrawingEngine {
     // In-progress drawing state
     this.currentDrawing = null;
     this.isPendingSecondClick = false;
-    this.drawStartPoint = null;
     this.drawStartScreen = null;
     this.activeDrawingWrapper = null;
-    this.dragHandle = null; // { drawing, pointIndex, handleType, startCoord }
+    this.dragHandle = null; // { drawing, pointIndex, handleType, startCoord, _historyPushed }
+    this._renderAllRafPending = false;
+    this._renderAllSymbolFilter = null;
 
     // History stack for Undo / Redo
     this.undoStack = [];
@@ -158,10 +159,10 @@ class DrawingEngine {
    * Converts mouse or touch pointer event to { x, y, time, price }.
    * Includes whitespace extrapolation to the right of candles.
    */
-  getEventTimeAndPrice(wrapper, e) {
-    const canvas = document.getElementById(`drawing-canvas-${wrapper.id}`);
+  getEventTimeAndPrice(wrapper, e, cachedRect = null) {
+    const canvas = wrapper._drawingCanvas || document.getElementById(`drawing-canvas-${wrapper.id}`);
     if (!canvas) return null;
-    const rect = canvas.getBoundingClientRect();
+    const rect = cachedRect || canvas.getBoundingClientRect();
 
     let clientX = e.clientX;
     let clientY = e.clientY;
@@ -184,19 +185,36 @@ class DrawingEngine {
     let time = wrapper.chart.timeScale().coordinateToTime(x);
     const price = wrapper.mainSeries.coordinateToPrice(y);
 
-    // If x is in whitespace to the right, extrapolate time
+    // If x is in whitespace (right of latest or left of earliest candle), extrapolate time
     if (time === null && wrapper.candles && wrapper.candles.length >= 2) {
-      const lastCandle = wrapper.candles[wrapper.candles.length - 1];
-      const prevCandle = wrapper.candles[wrapper.candles.length - 2];
-      const lastX = wrapper.chart.timeScale().timeToCoordinate(lastCandle.time);
-      const prevX = wrapper.chart.timeScale().timeToCoordinate(prevCandle.time);
-      if (lastX !== null && prevX !== null && lastX > prevX) {
+      const candles = wrapper.candles;
+      const ts = wrapper.chart.timeScale();
+      const firstCandle = candles[0];
+      const secondCandle = candles[1];
+      const lastCandle = candles[candles.length - 1];
+      const prevCandle = candles[candles.length - 2];
+
+      const firstX = ts.timeToCoordinate(firstCandle.time);
+      const secondX = ts.timeToCoordinate(secondCandle.time);
+      const lastX = ts.timeToCoordinate(lastCandle.time);
+      const prevX = ts.timeToCoordinate(prevCandle.time);
+
+      if (lastX !== null && prevX !== null && lastX > prevX && x >= lastX) {
         const barSpacingPx = lastX - prevX;
         const barSpacingTime = lastCandle.time - prevCandle.time;
         const extraBars = (x - lastX) / barSpacingPx;
         time = Math.round(lastCandle.time + extraBars * barSpacingTime);
-      } else {
+      } else if (firstX !== null && secondX !== null && secondX > firstX && x <= firstX) {
+        const barSpacingPx = secondX - firstX;
+        const barSpacingTime = secondCandle.time - firstCandle.time;
+        const extraBars = (firstX - x) / barSpacingPx;
+        time = Math.round(firstCandle.time - extraBars * barSpacingTime);
+      } else if (lastX !== null && x >= lastX) {
         time = lastCandle.time;
+      } else if (firstX !== null && x <= firstX) {
+        time = firstCandle.time;
+      } else {
+        time = x < rect.width / 2 ? firstCandle.time : lastCandle.time;
       }
     }
 
@@ -416,7 +434,7 @@ class DrawingEngine {
     this.pushHistory();
     const sym = d.symbol;
     const list = this.getDrawingsForSymbol(sym);
-    const newId = `draw_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
+    const newId = `draw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
     // Slightly offset cloned points vertically so it stands out
     const clonedPoints = d.points.map((p) => ({
@@ -551,7 +569,6 @@ class DrawingEngine {
       this.currentDrawing = null;
     }
     this.isPendingSecondClick = false;
-    this.drawStartPoint = null;
     this.drawStartScreen = null;
     this.activeDrawingWrapper = null;
   }
@@ -561,7 +578,7 @@ class DrawingEngine {
     const newId = this.currentDrawing.id;
 
     // Default channel offset price if not set
-    if (this.currentDrawing.type === 'channel' && !this.currentDrawing.channelOffsetPrice) {
+    if (this.currentDrawing.type === 'channel' && (this.currentDrawing.channelOffsetPrice === undefined || this.currentDrawing.channelOffsetPrice === null || this.currentDrawing.channelOffsetPrice === 0)) {
       const p1 = this.currentDrawing.points[0];
       const p2 = this.currentDrawing.points[1];
       this.currentDrawing.channelOffsetPrice = -(Math.abs(p2.price - p1.price) * 0.5 || p1.price * 0.015);
@@ -571,7 +588,6 @@ class DrawingEngine {
     this.broadcastDrawingUpdate();
     this.currentDrawing = null;
     this.isPendingSecondClick = false;
-    this.drawStartPoint = null;
     this.drawStartScreen = null;
     this.activeDrawingWrapper = null;
 
@@ -582,12 +598,47 @@ class DrawingEngine {
     this.renderAllCharts();
   }
 
+  scheduleChartRender(wrapper, updateToolbar = false) {
+    if (!wrapper || wrapper.destroyed) return;
+    if (updateToolbar) wrapper._drawingRafToolbar = true;
+    if (wrapper._drawingRafPending) return;
+    wrapper._drawingRafPending = true;
+    requestAnimationFrame(() => {
+      wrapper._drawingRafPending = false;
+      const doToolbar = wrapper._drawingRafToolbar;
+      wrapper._drawingRafToolbar = false;
+      if (wrapper.destroyed) return;
+      this.renderChartDrawings(wrapper);
+      if (doToolbar && this.selectedDrawingId) {
+        this.updateFloatingToolbar(wrapper);
+      }
+    });
+  }
+
+  scheduleRenderAll(symbolFilter = null) {
+    if (symbolFilter === null) {
+      this._renderAllSymbolFilter = null;
+    } else if (this._renderAllSymbolFilter === null && !this._renderAllRafPending) {
+      this._renderAllSymbolFilter = symbolFilter;
+    } else if (this._renderAllSymbolFilter !== symbolFilter) {
+      this._renderAllSymbolFilter = null;
+    }
+    if (this._renderAllRafPending) return;
+    this._renderAllRafPending = true;
+    requestAnimationFrame(() => {
+      this._renderAllRafPending = false;
+      const sym = this._renderAllSymbolFilter;
+      this._renderAllSymbolFilter = null;
+      this.renderAllCharts(sym);
+    });
+  }
+
   /* -------------------------------------------------------------
      Chart Attachment & Canvas Rendering
      ------------------------------------------------------------- */
 
   attachToChart(wrapper) {
-    const container = document.getElementById(`canvas-container-${wrapper.id}`);
+    const container = wrapper.canvasContainerEl || document.getElementById(`canvas-container-${wrapper.id}`);
     if (!container) return;
 
     let canvas = document.getElementById(`drawing-canvas-${wrapper.id}`);
@@ -597,8 +648,10 @@ class DrawingEngine {
       canvas.className = 'chart-drawing-overlay';
       container.appendChild(canvas);
     }
+    wrapper._drawingCanvas = canvas;
 
     const resizeCanvas = () => {
+      if (wrapper.destroyed) return;
       const rect = container.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return;
       const dpr = window.devicePixelRatio || 1;
@@ -613,59 +666,91 @@ class DrawingEngine {
       }
     };
 
+    if (wrapper._drawingResizeObserver) {
+      try { wrapper._drawingResizeObserver.disconnect(); } catch (e) {}
+    }
+    const ro = new ResizeObserver(() => {
+      resizeCanvas();
+    });
+    ro.observe(container);
+    wrapper._drawingResizeObserver = ro;
+
+    if (canvas.dataset.bound === '1') {
+      resizeCanvas();
+      return;
+    }
+    canvas.dataset.bound = '1';
+
     setTimeout(resizeCanvas, 50);
 
-    // Subscribe to chart zoom & scroll
+    // Subscribe to chart zoom & scroll (coalesced per frame)
     wrapper.chart.timeScale().subscribeVisibleTimeRangeChange(() => {
-      requestAnimationFrame(() => {
-        this.renderChartDrawings(wrapper);
-        if (this.selectedDrawingId) this.updateFloatingToolbar(wrapper);
-      });
+      this.scheduleChartRender(wrapper, true);
     });
-
     wrapper.chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
-      requestAnimationFrame(() => {
-        this.renderChartDrawings(wrapper);
-        if (this.selectedDrawingId) this.updateFloatingToolbar(wrapper);
-      });
+      this.scheduleChartRender(wrapper, true);
     });
 
     // Listen to wheel & mouse interaction on container for vertical price scale sync
     container.addEventListener('wheel', () => {
-      requestAnimationFrame(() => this.renderChartDrawings(wrapper));
+      this.scheduleChartRender(wrapper);
     }, { passive: true });
 
-    // Hover detection in cursor mode
+    // Coalesced hover detection in cursor mode
+    let hoverRafPending = false;
+    let lastMouseEv = null;
     container.addEventListener('mousemove', (e) => {
       if (e.buttons > 0) {
-        // While dragging price axis or panning, keep overlay refreshed
-        requestAnimationFrame(() => this.renderChartDrawings(wrapper));
+        this.scheduleChartRender(wrapper);
       }
 
-      if (!this.isVisible || this.activeTool !== 'cursor') return;
-      if (this.dragHandle) return;
+      if (!this.isVisible || this.activeTool !== 'cursor' || this.dragHandle) return;
+      lastMouseEv = e;
+      if (hoverRafPending) return;
+      hoverRafPending = true;
+      requestAnimationFrame(() => {
+        hoverRafPending = false;
+        if (wrapper.destroyed || !lastMouseEv || !this.isVisible || this.activeTool !== 'cursor' || this.dragHandle) return;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return;
+        const coord = this.getEventTimeAndPrice(wrapper, lastMouseEv, rect);
+        if (!coord) {
+          canvas.style.pointerEvents = 'none';
+          canvas.style.cursor = 'default';
+          return;
+        }
+        const handleHit = this.hitTestHandles(wrapper, coord.x, coord.y, rect);
+        const drawingHit = handleHit ? null : this.hitTestDrawings(wrapper, coord.x, coord.y, rect);
 
-      const coord = this.getEventTimeAndPrice(wrapper, e);
-      if (!coord) {
-        canvas.style.pointerEvents = 'none';
-        canvas.style.cursor = 'default';
-        return;
-      }
-
-      const handleHit = this.hitTestHandles(wrapper, coord.x, coord.y);
-      const drawingHit = this.hitTestDrawings(wrapper, coord.x, coord.y);
-
-      if (handleHit) {
-        canvas.style.pointerEvents = 'auto';
-        canvas.style.cursor = 'grab';
-      } else if (drawingHit) {
-        canvas.style.pointerEvents = 'auto';
-        canvas.style.cursor = 'pointer';
-      } else {
-        canvas.style.pointerEvents = 'none';
-        canvas.style.cursor = 'default';
-      }
+        if (handleHit) {
+          canvas.style.pointerEvents = 'auto';
+          canvas.style.cursor = 'grab';
+        } else if (drawingHit) {
+          canvas.style.pointerEvents = 'auto';
+          canvas.style.cursor = 'pointer';
+        } else {
+          canvas.style.pointerEvents = 'none';
+          canvas.style.cursor = 'default';
+        }
+      });
     });
+
+    // Mobile/touch tap-to-select & drag existing drawings in cursor mode (pan/zoom untouched when hitting empty space)
+    container.addEventListener('touchstart', (e) => {
+      if (!this.isVisible || this.activeTool !== 'cursor' || e.touches.length !== 1 || this.dragHandle || this.currentDrawing) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const coord = this.getEventTimeAndPrice(wrapper, e, rect);
+      if (!coord || coord.price === null) return;
+
+      const handleHit = this.hitTestHandles(wrapper, coord.x, coord.y, rect);
+      const drawingHit = handleHit ? null : this.hitTestDrawings(wrapper, coord.x, coord.y, rect);
+      if (handleHit || drawingHit) {
+        if (e.cancelable) e.preventDefault();
+        e.stopPropagation();
+        this.onPointerDown(wrapper, e);
+      }
+    }, { passive: false });
 
     // Empty space click deselects
     container.addEventListener('mousedown', (e) => {
@@ -690,9 +775,10 @@ class DrawingEngine {
 
     // Right-click context menu
     canvas.addEventListener('contextmenu', (e) => {
-      const coord = this.getEventTimeAndPrice(wrapper, e);
+      const rect = canvas.getBoundingClientRect();
+      const coord = this.getEventTimeAndPrice(wrapper, e, rect);
       if (!coord) return;
-      const hit = this.hitTestDrawings(wrapper, coord.x, coord.y);
+      const hit = this.hitTestDrawings(wrapper, coord.x, coord.y, rect);
       if (hit) {
         e.preventDefault();
         e.stopPropagation();
@@ -701,15 +787,6 @@ class DrawingEngine {
         this.showContextMenu(wrapper, hit, e.clientX, e.clientY);
       }
     });
-
-    if (wrapper._drawingResizeObserver) {
-      try { wrapper._drawingResizeObserver.disconnect(); } catch (e) {}
-    }
-    const ro = new ResizeObserver(() => {
-      resizeCanvas();
-    });
-    ro.observe(container);
-    wrapper._drawingResizeObserver = ro;
   }
 
   /* -------------------------------------------------------------
@@ -742,30 +819,30 @@ class DrawingEngine {
       // 1. Check if clicking on an existing drawing handle to drag
       const handleHit = this.hitTestHandles(wrapper, coord.x, coord.y);
       if (handleHit) {
-        this.pushHistory();
         this.dragHandle = {
           ...handleHit,
-          startCoord: coord
+          startCoord: coord,
+          _historyPushed: false
         };
         this.selectedDrawingId = handleHit.drawing.id;
         this.updateFloatingToolbar(wrapper);
-        this.renderAllCharts();
+        this.scheduleRenderAll(sym);
         return;
       }
 
       // 2. Check if clicking on an existing drawing to select / translate
       const drawingHit = this.hitTestDrawings(wrapper, coord.x, coord.y);
       if (drawingHit) {
-        this.pushHistory();
         this.selectedDrawingId = drawingHit.id;
         this.dragHandle = {
           drawing: drawingHit,
           pointIndex: 0,
           isTranslating: true,
-          startCoord: coord
+          startCoord: coord,
+          _historyPushed: false
         };
         this.updateFloatingToolbar(wrapper);
-        this.renderAllCharts();
+        this.scheduleRenderAll(sym);
         return;
       }
 
@@ -773,12 +850,12 @@ class DrawingEngine {
       this.selectedDrawingId = null;
       this.hideFloatingToolbar();
       this.hideContextMenu();
-      this.renderAllCharts();
+      this.scheduleRenderAll(sym);
       return;
     }
 
     // 4. Create new drawing (Active tool is not cursor)
-    const newId = `draw_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
+    const newId = `draw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const validTime = coord.time || (wrapper.candles[wrapper.candles.length - 1]?.time || Math.floor(Date.now() / 1000));
 
     if (this.activeTool === 'horizontal') {
@@ -818,16 +895,15 @@ class DrawingEngine {
         { time: validTime, price: coord.price },
         { time: validTime, price: coord.price }
       ],
-      channelOffsetPrice: 0
+      channelOffsetPrice: null
     };
 
-    this.drawStartPoint = { x: coord.x, y: coord.y, time: validTime, price: coord.price };
     this.isPendingSecondClick = false;
 
     this.pushHistory();
     list.push(this.currentDrawing);
     this.selectedDrawingId = newId;
-    this.renderAllCharts();
+    this.scheduleRenderAll(sym);
   }
 
   onPointerMove(wrapper, e) {
@@ -836,12 +912,17 @@ class DrawingEngine {
     if (!coord || coord.price === null) return;
 
     const validTime = coord.time || (wrapper.candles[wrapper.candles.length - 1]?.time || Math.floor(Date.now() / 1000));
+    const sym = wrapper.config.symbol.toUpperCase().replace('/', '');
 
     if (this.currentDrawing) {
       this.currentDrawing.points[1] = { time: validTime, price: coord.price };
-      this.renderAllCharts();
+      this.scheduleRenderAll(sym);
     } else if (this.dragHandle) {
       const { drawing, pointIndex, isTranslating, handleType, startCoord } = this.dragHandle;
+      if (!this.dragHandle._historyPushed) {
+        this.pushHistory();
+        this.dragHandle._historyPushed = true;
+      }
 
       if (isTranslating) {
         // True 2D translation: price and time!
@@ -866,8 +947,11 @@ class DrawingEngine {
         } else {
           drawing.points[pointIndex] = { time: validTime, price: coord.price };
         }
-      } else if (handleType === 'channel_parallel') {
-        // Channel parallel line offset handle
+      } else if (handleType === 'channel_parallel_p1') {
+        drawing.channelOffsetPrice = coord.price - drawing.points[0].price;
+      } else if (handleType === 'channel_parallel_p2') {
+        drawing.channelOffsetPrice = coord.price - drawing.points[1].price;
+      } else if (handleType === 'channel_parallel_mid' || handleType === 'channel_parallel') {
         const p1 = drawing.points[0];
         const p2 = drawing.points[1];
         const baseMidPrice = (p1.price + p2.price) / 2;
@@ -876,7 +960,7 @@ class DrawingEngine {
         drawing.points[pointIndex] = { time: validTime, price: coord.price };
       }
 
-      this.renderAllCharts();
+      this.scheduleRenderAll(drawing.symbol || sym);
       this.updateFloatingToolbar(wrapper);
     }
   }
@@ -899,9 +983,12 @@ class DrawingEngine {
     }
 
     if (this.dragHandle) {
+      const wasMutated = this.dragHandle._historyPushed;
       this.dragHandle = null;
-      this.saveToStorage();
-      this.broadcastDrawingUpdate();
+      if (wasMutated) {
+        this.saveToStorage();
+        this.broadcastDrawingUpdate();
+      }
       this.updateFloatingToolbar(wrapper);
     }
 
@@ -918,10 +1005,11 @@ class DrawingEngine {
      ------------------------------------------------------------- */
 
   renderChartDrawings(wrapper) {
-    const canvas = document.getElementById(`drawing-canvas-${wrapper.id}`);
+    const canvas = wrapper._drawingCanvas || document.getElementById(`drawing-canvas-${wrapper.id}`);
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
     const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    const ctx = canvas.getContext('2d');
 
     // Verify canvas bitmap matches container size & device pixel ratio
     const dpr = window.devicePixelRatio || 1;
@@ -1056,7 +1144,7 @@ class DrawingEngine {
           const pMin = Math.min(p1.price, p2.price);
           const pMax = Math.max(p1.price, p2.price);
           const pDiff = pMax - pMin;
-          const pPct = ((pDiff / pMin) * 100).toFixed(2);
+          const pPct = pMin > 0 ? ((pDiff / pMin) * 100).toFixed(2) : '0.00';
           const zoneText = `Zone: $${pDiff.toFixed(2)} (${pPct}%)`;
           ctx.font = '9px monospace';
           ctx.fillStyle = this.hexToRgba(d.color, 0.9);
@@ -1089,8 +1177,10 @@ class DrawingEngine {
             { ratio: 1.0, color: 'rgba(120, 123, 134, 0.7)' }
           ];
 
-          const startX = Math.min(x1 || 0, x2 || rect.width);
-          const endX = Math.min(rect.width - 5, Math.max(x1 || 0, x2 || rect.width) + 120);
+          const anchor1 = x1 ?? 0;
+          const anchor2 = x2 ?? rect.width;
+          const startX = Math.min(anchor1, anchor2);
+          const endX = Math.min(rect.width - 5, Math.max(anchor1, anchor2) + 120);
           const priceDiff = p2.price - p1.price;
 
           // Golden pocket ribbon highlight (0.5 to 0.618)
@@ -1145,7 +1235,7 @@ class DrawingEngine {
 
         if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
           const deltaPrice = p2.price - p1.price;
-          const pctChange = ((deltaPrice / p1.price) * 100).toFixed(2);
+          const pctChange = p1.price !== 0 ? ((deltaPrice / p1.price) * 100).toFixed(2) : '0.00';
           const isUp = deltaPrice >= 0;
           const fillColor = isUp ? 'rgba(8, 153, 129, 0.2)' : 'rgba(242, 54, 69, 0.2)';
           const strokeColor = isUp ? '#089981' : '#f23645';
@@ -1163,12 +1253,25 @@ class DrawingEngine {
           ctx.lineTo(x2, y2);
           ctx.stroke();
 
-          // Candle & Duration calculation
+          // Candle & Duration calculation (O(log N) binary search)
           let barCount = 0;
-          if (wrapper.candles && wrapper.candles.length > 0) {
+          const candles = wrapper.candles;
+          if (candles && candles.length > 0) {
             const minT = Math.min(p1.time, p2.time);
             const maxT = Math.max(p1.time, p2.time);
-            barCount = wrapper.candles.filter((c) => c.time >= minT && c.time <= maxT).length;
+            let lo = 0, hi = candles.length;
+            while (lo < hi) {
+              const mid = (lo + hi) >> 1;
+              if (candles[mid].time < minT) lo = mid + 1; else hi = mid;
+            }
+            const startIdx = lo;
+            lo = startIdx;
+            hi = candles.length;
+            while (lo < hi) {
+              const mid = (lo + hi) >> 1;
+              if (candles[mid].time <= maxT) lo = mid + 1; else hi = mid;
+            }
+            barCount = Math.max(0, lo - startIdx);
           }
 
           const timeDiffSeconds = Math.abs(p2.time - p1.time);
@@ -1223,7 +1326,7 @@ class DrawingEngine {
         const y2 = this.priceToY(wrapper, p2.price);
 
         if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
-          const offsetPrice = d.channelOffsetPrice || (p1.price * -0.015);
+          const offsetPrice = d.channelOffsetPrice ?? (p1.price * -0.015);
           const y1_par = this.priceToY(wrapper, p1.price + offsetPrice);
           const y2_par = this.priceToY(wrapper, p2.price + offsetPrice);
 
@@ -1298,11 +1401,17 @@ class DrawingEngine {
           ctx.strokeRect(minX, minY, boxW, boxH);
           ctx.setLineDash([]);
 
-          // Compute and render Fixed Range Profile
+          // Compute and render Fixed Range Profile (memoized across pan/zoom frames)
           if (wrapper.candles && wrapper.candles.length > 0 && window.VolumeProfileEngine) {
             const t1 = Math.min(p1.time, p2.time);
             const t2 = Math.max(p1.time, p2.time);
-            const profile = window.VolumeProfileEngine.calculateFRVP(wrapper.candles, t1, t2, { rowCount: 45, vaPercent: 0.70 });
+            const lastC = wrapper.candles[wrapper.candles.length - 1];
+            const cacheKey = `${t1}_${t2}_${wrapper.candles.length}_${lastC?.volume ?? 0}_${lastC?.close ?? 0}`;
+            let profile = (d._frvpCache && d._frvpCache.key === cacheKey) ? d._frvpCache.profile : null;
+            if (!profile) {
+              profile = window.VolumeProfileEngine.calculateFRVP(wrapper.candles, t1, t2, { rowCount: 45, vaPercent: 0.70 });
+              Object.defineProperty(d, '_frvpCache', { value: { key: cacheKey, profile }, writable: true, configurable: true });
+            }
 
             if (profile && profile.bins && profile.maxBinVolume > 0) {
               const maxBarW = Math.min(boxW * 0.72, 150);
@@ -1425,7 +1534,7 @@ class DrawingEngine {
   hitTestHandles(wrapper, mx, my) {
     const sym = wrapper.config.symbol.toUpperCase().replace('/', '');
     const list = this.getDrawingsForSymbol(sym);
-    const canvas = document.getElementById(`drawing-canvas-${wrapper.id}`);
+    const canvas = wrapper._drawingCanvas || document.getElementById(`drawing-canvas-${wrapper.id}`);
     const rect = canvas ? canvas.getBoundingClientRect() : { width: 500 };
 
     for (const d of list) {
@@ -1457,15 +1566,21 @@ class DrawingEngine {
         const y1 = this.priceToY(wrapper, d.points[0].price);
         const x2 = this.timeToX(wrapper, d.points[1].time);
         const y2 = this.priceToY(wrapper, d.points[1].price);
-        const offsetPrice = d.channelOffsetPrice || (d.points[0].price * -0.015);
+        const offsetPrice = d.channelOffsetPrice ?? (d.points[0].price * -0.015);
         const y1_par = this.priceToY(wrapper, d.points[0].price + offsetPrice);
         const y2_par = this.priceToY(wrapper, d.points[1].price + offsetPrice);
 
         if (x1 !== null && y1 !== null && x2 !== null && y2 !== null && y1_par !== null && y2_par !== null) {
           if (Math.hypot(mx - x1, my - y1) <= 12) return { drawing: d, pointIndex: 0 };
           if (Math.hypot(mx - x2, my - y2) <= 12) return { drawing: d, pointIndex: 1 };
-          if (Math.hypot(mx - x1, my - y1_par) <= 12 || Math.hypot(mx - x2, my - y2_par) <= 12 || Math.hypot(mx - (x1 + x2) / 2, my - (y1_par + y2_par) / 2) <= 12) {
-            return { drawing: d, pointIndex: 2, handleType: 'channel_parallel' };
+          if (Math.hypot(mx - x1, my - y1_par) <= 12) {
+            return { drawing: d, pointIndex: 2, handleType: 'channel_parallel_p1' };
+          }
+          if (Math.hypot(mx - x2, my - y2_par) <= 12) {
+            return { drawing: d, pointIndex: 2, handleType: 'channel_parallel_p2' };
+          }
+          if (Math.hypot(mx - (x1 + x2) / 2, my - (y1_par + y2_par) / 2) <= 12) {
+            return { drawing: d, pointIndex: 2, handleType: 'channel_parallel_mid' };
           }
         }
       } else {
@@ -1535,8 +1650,12 @@ class DrawingEngine {
         const y2 = this.priceToY(wrapper, p2.price);
 
         if (y1 !== null && y2 !== null) {
-          const startX = Math.min(x1 || 0, x2 || 1000) - 10;
-          const endX = Math.max(x1 || 0, x2 || 1000) + 160;
+          const canvas = wrapper._drawingCanvas || document.getElementById(`drawing-canvas-${wrapper.id}`);
+          const rectWidth = canvas ? canvas.getBoundingClientRect().width : 500;
+          const anchor1 = x1 ?? 0;
+          const anchor2 = x2 ?? rectWidth;
+          const startX = Math.min(anchor1, anchor2) - 10;
+          const endX = Math.min(rectWidth - 5, Math.max(anchor1, anchor2) + 120) + 10;
           if (mx >= startX && mx <= endX) {
             const ratios = [0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0];
             const priceDiff = p2.price - p1.price;
@@ -1574,7 +1693,7 @@ class DrawingEngine {
         const y1 = this.priceToY(wrapper, d.points[0].price);
         const x2 = this.timeToX(wrapper, d.points[1].time);
         const y2 = this.priceToY(wrapper, d.points[1].price);
-        const offsetPrice = d.channelOffsetPrice || (d.points[0].price * -0.015);
+        const offsetPrice = d.channelOffsetPrice ?? (d.points[0].price * -0.015);
         const y1_par = this.priceToY(wrapper, d.points[0].price + offsetPrice);
         const y2_par = this.priceToY(wrapper, d.points[1].price + offsetPrice);
 
@@ -1597,15 +1716,24 @@ class DrawingEngine {
   }
 
   hexToRgba(hex, alpha = 1) {
+    if (typeof hex !== 'string' || !hex) hex = '#00E5FF';
+    const trimmed = hex.trim();
+    if (!trimmed.startsWith('#')) {
+      if (/^rgba?\(/i.test(trimmed)) return trimmed;
+      hex = '#00E5FF';
+    }
     let c = hex.replace('#', '');
     if (c.length === 3) c = c.split('').map((x) => x + x).join('');
+    if (c.length !== 6 || !/^[0-9a-fA-F]{6}$/.test(c)) c = '00E5FF';
     const num = parseInt(c, 16);
     return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${alpha})`;
   }
 
-  renderAllCharts() {
+  renderAllCharts(symbolFilter = null) {
     if (!window.chartManager) return;
+    const filterSym = symbolFilter ? symbolFilter.toUpperCase().replace('/', '') : null;
     window.chartManager.charts.forEach((wrapper) => {
+      if (filterSym && wrapper.config.symbol.toUpperCase().replace('/', '') !== filterSym) return;
       this.renderChartDrawings(wrapper);
     });
   }
@@ -1700,16 +1828,23 @@ class DrawingEngine {
 
       // Escape: cancel pending drawing or deselect
       if (e.key === 'Escape') {
+        let handled = false;
         if (this.isPendingSecondClick || this.currentDrawing) {
           this.cancelCurrentDrawing();
+          handled = true;
         } else if (this.selectedDrawingId) {
           this.selectedDrawingId = null;
           this.hideFloatingToolbar();
           this.hideContextMenu();
           this.renderAllCharts();
+          handled = true;
         }
         if (this.activeTool !== 'cursor') {
           this.setTool('cursor');
+          handled = true;
+        }
+        if (handled) {
+          e.stopImmediatePropagation();
         }
       }
     });
@@ -1785,20 +1920,22 @@ class DrawingEngine {
     }
 
     if (!window.alertsManager) {
-      alert('ალერტების სისტემა არ არის ხელმისაწვდომი');
+      if (window.showToast) {
+        window.showToast('⚠️ ალერტები მიუწვდომელია', 'ალერტების სისტემა არ არის ხელმისაწვდომი', 'info');
+      }
       return;
     }
 
     const chartId = targetWrapper ? targetWrapper.id : 0;
     const sym = d.symbol || targetWrapper?.config?.symbol || 'BTCUSDT';
-    const alert = window.alertsManager.addAlert(chartId, sym, targetPrice, currentPrice);
+    const createdAlert = window.alertsManager.addAlert(chartId, sym, targetPrice, currentPrice);
 
     if (window.chartManager && targetWrapper) {
       window.chartManager.renderChartAlerts(targetWrapper);
     }
 
-    if (window.showToast) {
-      const formattedPrice = alert.price >= 100 ? alert.price.toFixed(2) : alert.price.toFixed(4);
+    if (window.showToast && createdAlert) {
+      const formattedPrice = createdAlert.price >= 100 ? createdAlert.price.toFixed(2) : createdAlert.price.toFixed(4);
       window.showToast('🔔 ალერტი ხაზზე გააქტიურდა', `${sym} ფასზე: $${formattedPrice} (${d.type === 'trendline' ? 'ტრენდლაინი' : 'ჰორიზონტალური'})`, 'alert');
     }
   }
@@ -1946,12 +2083,14 @@ class DrawingEngine {
       }
     }
 
-    posX = Math.max(containerRect.left + 8, Math.min(posX, containerRect.right - 260));
+    el.style.display = 'flex';
+    const toolbarWidth = el.offsetWidth || 260;
+    const maxRight = Math.min(containerRect.right, window.innerWidth) - toolbarWidth - 8;
+    posX = Math.max(8, Math.min(posX, maxRight));
     posY = Math.max(containerRect.top + 8, Math.min(posY, containerRect.bottom - 45));
 
     el.style.left = `${Math.round(posX)}px`;
     el.style.top = `${Math.round(posY)}px`;
-    el.style.display = 'flex';
   }
 
   hideFloatingToolbar() {
@@ -2041,7 +2180,7 @@ class DrawingEngine {
 
     menu.querySelector('#dc-clear-symbol').addEventListener('click', (e) => {
       e.stopPropagation();
-      this.clearDrawingsForSymbol(drawing.symbol);
+      this.clearDrawingsForChart(wrapper);
       this.hideContextMenu();
     });
   }

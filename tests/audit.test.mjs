@@ -389,3 +389,76 @@ plotshape(ta.crossover(50, ta.rsi(close, 14)), title="Cross", style=shape.cross)
   assert.equal(execTimeout, null);
   assert.equal(workerInstance.terminated, true);
 });
+
+test('Suite E (DrawingEngine): hexToRgba, createAlertFromSelected TDZ safety, and channel parallel offset', () => {
+  const ctx = createMockContext({
+    document: {
+      body: { appendChild: () => {} },
+      addEventListener: () => {},
+      querySelectorAll: () => [],
+      getElementById: () => null,
+      createElement: () => ({
+        style: {},
+        classList: { add() {}, remove() {}, toggle() {} },
+        addEventListener() {},
+        querySelector: () => ({ addEventListener() {}, style: {}, textContent: '' })
+      })
+    },
+    addEventListener: () => {},
+    requestAnimationFrame: (fn) => setTimeout(fn, 0),
+    showToast: () => {}
+  });
+  loadScript(ctx, 'js/drawing-engine.js');
+  const de = ctx.drawingEngine;
+
+  // 1. hexToRgba guards null/undefined/invalid strings
+  assert.equal(de.hexToRgba(null, 0.5), 'rgba(0, 229, 255, 0.5)');
+  assert.equal(de.hexToRgba(undefined, 0.25), 'rgba(0, 229, 255, 0.25)');
+  assert.equal(de.hexToRgba('#f00', 0.5), 'rgba(255, 0, 0, 0.5)');
+
+  // 2. createAlertFromSelected never throws TDZ ReferenceError when alertsManager is missing
+  de.drawings.set('BTCUSDT', [{
+    id: 'd_h1',
+    type: 'horizontal',
+    symbol: 'BTCUSDT',
+    points: [{ time: 1700000000, price: 65000 }]
+  }]);
+  de.selectedDrawingId = 'd_h1';
+  assert.doesNotThrow(() => de.createAlertFromSelected());
+
+  // 3. Channel parallel handles update channelOffsetPrice accurately relative to p1/p2/mid
+  const ch = {
+    id: 'd_ch1',
+    type: 'channel',
+    symbol: 'BTCUSDT',
+    points: [
+      { time: 100, price: 100 },
+      { time: 200, price: 120 }
+    ],
+    channelOffsetPrice: -30
+  };
+  de.drawings.set('BTCUSDT', [ch]);
+  de.selectedDrawingId = 'd_ch1';
+  const mockWrapper = {
+    id: 0,
+    config: { symbol: 'BTCUSDT', interval: '1d' },
+    candles: [{ time: 100, close: 100 }, { time: 200, close: 120 }],
+    chart: { timeScale: () => ({ timeToCoordinate: (t) => t, coordinateToTime: (x) => x }) },
+    mainSeries: { priceToCoordinate: (p) => 300 - p, coordinateToPrice: (y) => 300 - y },
+    _drawingCanvas: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 500, height: 300 }) }
+  };
+
+  // Dragging parallel p2 handle (at y = 300 - (120 - 30) = 210) to price 135 -> offsetPrice = 135 - 120 = 15
+  const hitP2 = de.hitTestHandles(mockWrapper, 200, 300 - (120 - 30));
+  assert.equal(hitP2?.handleType, 'channel_parallel_p2');
+  de.dragHandle = { ...hitP2, startCoord: { x: 200, y: 210, time: 200, price: 90 }, _historyPushed: false };
+  de.onPointerMove(mockWrapper, { clientX: 200, clientY: 300 - 135 });
+  assert.equal(ch.channelOffsetPrice, 15);
+
+  // Dragging parallel p1 handle (now at y = 300 - (100 + 15) = 185) to price 112 -> offsetPrice = 112 - 100 = 12
+  const hitP1 = de.hitTestHandles(mockWrapper, 100, 300 - (100 + 15));
+  assert.equal(hitP1?.handleType, 'channel_parallel_p1');
+  de.dragHandle = { ...hitP1, startCoord: { x: 100, y: 185, time: 100, price: 115 }, _historyPushed: false };
+  de.onPointerMove(mockWrapper, { clientX: 100, clientY: 300 - 112 });
+  assert.equal(ch.channelOffsetPrice, 12);
+});
